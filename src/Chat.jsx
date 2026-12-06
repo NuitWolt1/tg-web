@@ -1,24 +1,16 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { Api } from 'telegram';
-import { NewMessage, Raw } from 'telegram/events';
-import { getPeerId } from 'telegram/Utils';
-import { clearSaved } from './tg.js';
-import * as store from './store.js';
+import { useEffect, useRef, useState } from 'react';
+import { api, url, wsUrl } from './api.js';
 import Avatar from './Avatar.jsx';
 
 const timeOf = (s) => new Date(s * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-const textOf = (m) => m.t || (m.mm ? '[медиа]' : '');
-const preview = (m) => m?.message || (m?.media ? '[медиа]' : '');
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const Dots = () => <span className="dots"><i /><i /><i /></span>;
-const NOGHOST = { ids: new Set(), recs: [] };
-const when = (d) => {
-  if (!d) return '';
-  const t = new Date(d?.getTime ? d.getTime() : d * 1000);
-  return t.toDateString() === new Date().toDateString()
-    ? t.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-    : t.toLocaleDateString([], { day: 'numeric', month: 'short' });
+const when = (s) => {
+  if (!s) return '';
+  const t = new Date(s * 1000);
+  return t.toDateString() === new Date().toDateString() ? timeOf(s) : t.toLocaleDateString([], { day: 'numeric', month: 'short' });
 };
+const fmt = (s = 0) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+const LABEL = { photo: 'Фото', voice: 'Голосовое', round: 'Видеосообщение', video: 'Видео', audio: 'Аудио', file: 'Файл', sticker: 'Стикер', other: 'Вложение' };
+const Dots = () => <span className="dots"><i /><i /><i /></span>;
 const Logo = () => (
   <svg viewBox="0 0 48 48" width="34" height="34" aria-label="Логотип">
     <defs><linearGradient id="lg" x1="0" y1="0" x2="1" y2="1">
@@ -32,126 +24,110 @@ const ico = { width: 18, height: 18, viewBox: '0 0 24 24', fill: 'none', stroke:
 const IconChat = () => <svg {...ico}><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z" /></svg>;
 const IconUser = () => <svg {...ico}><circle cx="12" cy="8" r="4" /><path d="M4 21a8 8 0 0 1 16 0" /></svg>;
 
-export default function Chat({ client, onLogout }) {
+function Media({ m, chat }) {
+  if (!m.k) return null;
+  if (m.gone) return <span className="lost">[{LABEL[m.k]} удалено]</span>;
+  const src = url(`/api/media?chat=${encodeURIComponent(chat)}&id=${m.id}`);
+  if (m.k === 'photo') return <img className="pic" src={src} loading="lazy" alt="" />;
+  if (m.k === 'sticker') return m.mime === 'image/webp' ? <img className="stk" src={src} alt={m.e} /> : <span className="emo">{m.e || '🙂'}</span>;
+  if (m.k === 'voice' || m.k === 'audio') return <span className="aud"><audio controls preload="none" src={src} /><small>{fmt(m.dur)}</small></span>;
+  if (m.k === 'round') return <video className="round" src={src} controls playsInline preload="metadata" />;
+  if (m.k === 'video') return <video className="pic" src={src} controls playsInline preload="metadata" />;
+  if (m.k === 'file') return <a href={src} download={m.name}>📎 {m.name}</a>;
+  return <span className="lost">[{LABEL.other}]</span>;
+}
+
+const b64 = (s) => { const r = atob((s + '='.repeat((4 - (s.length % 4)) % 4)).replace(/-/g, '+').replace(/_/g, '/')); return Uint8Array.from([...r].map((c) => c.charCodeAt(0))); };
+async function enablePush(vapid) {
+  if (!vapid) throw new Error('На сервере не заданы ключи VAPID');
+  if (!('serviceWorker' in navigator) || !('PushManager' in window)) throw new Error('Уведомления недоступны. На iPhone добавь сайт на экран «Домой» (iOS 16.4+)');
+  if ((await Notification.requestPermission()) !== 'granted') throw new Error('Разрешение на уведомления не выдано');
+  const reg = await navigator.serviceWorker.register('/sw.js');
+  await navigator.serviceWorker.ready;
+  const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64(vapid) });
+  await api('/api/push', { sub: sub.toJSON() });
+}
+
+export default function Chat({ onLogout }) {
   const [dialogs, setDialogs] = useState([]);
   const [active, setActive] = useState(null);
+  const [msgs, setMsgs] = useState([]);
   const [tab, setTab] = useState('chats');
   const [me, setMe] = useState(null);
-  const [msgs, setMsgs] = useState([]);
-  const [ghost, setGhost] = useState(NOGHOST);
-  const [delChats, setDelChats] = useState(() => store.chatsWithDeleted());
   const [typing, setTyping] = useState({});
-  const [quiet, setQuietState] = useState(store.getQuiet);
+  const [quiet, setQuietState] = useState(() => localStorage.getItem('tg-web:quiet') !== '0');
+  const [cfg, setCfgState] = useState({ notifyDefault: true, notify: {} });
+  const [vapid, setVapid] = useState('');
   const [text, setText] = useState('');
   const [q, setQ] = useState('');
-  const activeRef = useRef(null);
-  const quietRef = useRef(quiet);
-  const timers = useRef({});
-  const endRef = useRef(null);
-  activeRef.current = active;
-  quietRef.current = quiet;
+  const [toast, setToast] = useState('');
+  const activeRef = useRef(null), quietRef = useRef(quiet), timers = useRef({}), endRef = useRef(null);
+  activeRef.current = active; quietRef.current = quiet;
 
+  const say = (t) => { setToast(t); setTimeout(() => setToast(''), 4500); };
+  const reloadDialogs = () => api('/api/dialogs').then(setDialogs).catch(() => {});
+  const loadMsgs = (c) => api('/api/messages?chat=' + encodeURIComponent(c)).then((r) => { if (activeRef.current?.id === c) setMsgs(r); }).catch(() => {});
+  const markRead = (c) => { if (!quietRef.current) api('/api/read', { chat: c }).catch(() => {}); };
   const flagTyping = (id, on) => {
     clearTimeout(timers.current[id]);
     setTyping((t) => { const n = { ...t }; if (on) n[id] = 1; else delete n[id]; return n; });
     if (on) timers.current[id] = setTimeout(() => flagTyping(id, false), 6000);
   };
 
-  const readIfLoud = (entity) => { if (!quietRef.current) client.markAsRead(entity).catch(() => {}); };
-
-  const afterDelete = (changed) => {
-    if (!changed.length) return;
-    setDelChats(store.chatsWithDeleted());
-    const a = activeRef.current;
-    if (a && changed.includes(a.id)) setGhost(store.ghostsOf(a.id));
-  };
-
-  const loadDialogs = async () => {
-    const ds = await client.getDialogs({ limit: 60 });
-    const list = ds.map((d) => ({
-      id: String(d.id), entity: d.entity, title: d.title || 'Без названия',
-      last: preview(d.message), date: d.message?.date, unread: d.unreadCount, readMax: d.dialog?.readOutboxMaxId ?? 0,
-    }));
-    setDialogs(list);
-    return list;
-  };
-
-  // Тихая сверка: что исчезло с момента прошлого визита, и пополнение архива свежими сообщениями
-  const sync = async (list) => {
-    for (const d of list.slice(0, 25)) {
-      try {
-        const live = await client.getMessages(d.entity, { limit: 40 });
-        const liveIds = live.map((m) => m.id);
-        const changed = [];
-        if (store.reconcile(d.id, liveIds)) changed.push(d.id);
-        const lo = liveIds.length ? Math.min(...liveIds) : Infinity;
-        const old = store.storedIds(d.id, 100).filter((id) => id < lo);
-        if (old.length) {
-          const r = await client.getMessages(d.entity, { ids: old });
-          if (r.length === old.length) {
-            const gone = old.filter((id, i) => !r[i] || r[i].className === 'MessageEmpty');
-            if (gone.length && !(gone.length === old.length && old.length >= 5) && store.markDeleted(gone, d.id).length) changed.push(d.id);
-          }
-        }
-        store.remember(d.id, live.map(store.plain));
-        afterDelete(changed);
-      } catch { /* пропускаем чат */ }
-      await sleep(200);
-    }
-  };
-
   useEffect(() => {
-    client.getMe().then(setMe).catch(() => {});
-    loadDialogs().then(sync);
-    const onMsg = (ev) => {
-      const m = ev.message; const cid = String(m.chatId); const p = store.plain(m);
-      store.remember(cid, [p]);
-      flagTyping(cid, false);
-      if (cid === activeRef.current?.id) {
-        setMsgs((cur) => (cur.some((x) => x.id === p.id) ? cur : [...cur, p]));
-        readIfLoud(activeRef.current.entity);
-      }
-      loadDialogs();
+    api('/api/me').then(setMe).catch(() => {});
+    api('/api/settings').then(setCfgState).catch(() => {});
+    api('/api/status').then((s) => setVapid(s.vapid || '')).catch(() => {});
+    let ws, stop = false, t, dt;
+    const later = () => { clearTimeout(dt); dt = setTimeout(reloadDialogs, 400); };
+    const open = () => {
+      ws = new WebSocket(wsUrl());
+      ws.onopen = () => { reloadDialogs(); if (activeRef.current) loadMsgs(activeRef.current.id); ws.send(JSON.stringify({ type: 'vis', v: !document.hidden })); };
+      ws.onmessage = (e) => {
+        const ev = JSON.parse(e.data), a = activeRef.current;
+        if (ev.type === 'msg') {
+          flagTyping(ev.chat, false);
+          if (a?.id === ev.chat) { setMsgs((c) => (c.some((x) => x.id === ev.m.id) ? c : [...c, ev.m])); markRead(ev.chat); }
+          later();
+        } else if (ev.type === 'typing') flagTyping(ev.chat, ev.on);
+        else if (ev.type === 'read') setDialogs((ds) => ds.map((d) => (d.id === ev.chat ? { ...d, readMax: ev.maxId } : d)));
+        else if (ev.type === 'del') { if (a?.id === ev.chat) setMsgs((c) => c.map((m) => (ev.ids.includes(m.id) ? { ...m, gone: true } : m))); later(); }
+      };
+      ws.onclose = () => { if (!stop) t = setTimeout(open, 2000); };
     };
-    const onRaw = (u) => {
-      const stop = (a) => !(a instanceof Api.SendMessageCancelAction);
-      if (u instanceof Api.UpdateReadHistoryOutbox) {
-        const id = String(getPeerId(u.peer));
-        setDialogs((ds) => ds.map((d) => (d.id === id ? { ...d, readMax: u.maxId } : d)));
-      } else if (u instanceof Api.UpdateUserTyping) flagTyping(String(u.userId), stop(u.action));
-      else if (u instanceof Api.UpdateChatUserTyping) flagTyping(String(getPeerId(new Api.PeerChat({ chatId: u.chatId }))), stop(u.action));
-      else if (u instanceof Api.UpdateChannelUserTyping) flagTyping(String(getPeerId(new Api.PeerChannel({ channelId: u.channelId }))), stop(u.action));
-      else if (u instanceof Api.UpdateDeleteMessages) afterDelete(store.markDeleted(u.messages));
-      else if (u instanceof Api.UpdateDeleteChannelMessages) afterDelete(store.markDeleted(u.messages, String(getPeerId(new Api.PeerChannel({ channelId: u.channelId })))));
+    const vis = () => {
+      if (!ws || ws.readyState > 1) { clearTimeout(t); open(); }
+      else if (ws.readyState === 1) ws.send(JSON.stringify({ type: 'vis', v: !document.hidden }));
     };
-    const e1 = new NewMessage({});
-    const e2 = new Raw({ types: [Api.UpdateReadHistoryOutbox, Api.UpdateUserTyping, Api.UpdateChatUserTyping, Api.UpdateChannelUserTyping, Api.UpdateDeleteMessages, Api.UpdateDeleteChannelMessages] });
-    client.addEventHandler(onMsg, e1);
-    client.addEventHandler(onRaw, e2);
-    return () => { client.removeEventHandler(onMsg, e1); client.removeEventHandler(onRaw, e2); };
+    document.addEventListener('visibilitychange', vis);
+    open();
+    return () => { stop = true; clearTimeout(t); document.removeEventListener('visibilitychange', vis); ws?.close(); };
   }, []);
 
   useEffect(() => {
     if (!active) return;
-    setMsgs([]); setGhost(store.ghostsOf(active.id));
-    client.getMessages(active.entity, { limit: 60 }).then((r) => {
-      const p = [...r].reverse().map(store.plain);
-      if (store.reconcile(active.id, p.map((x) => x.id))) afterDelete([active.id]);
-      store.remember(active.id, p);
-      setMsgs(p); setGhost(store.ghostsOf(active.id));
-      readIfLoud(active.entity);
-    });
+    setMsgs([]);
+    loadMsgs(active.id).then(() => markRead(active.id));
   }, [active?.id]);
-
-  const all = useMemo(() => {
-    const have = new Set(msgs.map((m) => m.id));
-    return [...msgs, ...ghost.recs.filter((g) => !have.has(g.id))].sort((a, b) => a.dt - b.dt || a.id - b.id);
-  }, [msgs, ghost]);
-  useEffect(() => { endRef.current?.scrollIntoView(); }, [all]);
+  useEffect(() => { endRef.current?.scrollIntoView(); }, [msgs]);
 
   const toggleQuiet = () => {
-    const v = !quiet; setQuietState(v); store.setQuiet(v);
-    if (!v && active) client.markAsRead(active.entity).catch(() => {});
+    const v = !quiet; setQuietState(v); localStorage.setItem('tg-web:quiet', v ? '1' : '0');
+    if (!v && active) api('/api/read', { chat: active.id }).catch(() => {});
+  };
+  const permOk = typeof Notification !== 'undefined' && Notification.permission === 'granted';
+  const notifOn = cfg.notifyDefault && permOk;
+  const toggleNotify = async () => {
+    try {
+      if (!notifOn) await enablePush(vapid);
+      setCfgState(await api('/api/settings', { notifyDefault: !notifOn }));
+    } catch (e) { say(e.message); }
+  };
+  const mode = active && cfg.notify[active.id];
+  const chatOn = active && (mode === 'on' || (mode !== 'off' && cfg.notifyDefault));
+  const toggleChat = async () => {
+    if (!chatOn && !permOk) say('Сначала включи уведомления в профиле');
+    setCfgState(await api('/api/settings', { chat: active.id, mode: chatOn ? 'off' : 'on' }));
   };
 
   const send = async (e) => {
@@ -159,21 +135,15 @@ export default function Chat({ client, onLogout }) {
     const t = text.trim();
     if (!t || !active) return;
     setText('');
-    const sent = await client.sendMessage(active.entity, { message: t });
-    const p = { ...store.plain(sent), o: true };
-    store.remember(active.id, [p]);
-    setMsgs((cur) => (cur.some((x) => x.id === p.id) ? cur : [...cur, p]));
+    try { const s = await api('/api/send', { chat: active.id, text: t }); setMsgs((c) => (c.some((x) => x.id === s.id) ? c : [...c, s])); }
+    catch (err) { say(err.message); setText(t); }
   };
-
-  const logout = async () => {
-    try { await client.invoke(new Api.auth.LogOut()); } catch {}
-    store.clearStore(); clearSaved(); onLogout();
-  };
+  const unlink = async () => { if (confirm('Отвязать Telegram на сервере? Придётся войти заново.')) { await api('/api/logout', {}).catch(() => {}); onLogout(); } };
 
   const shown = dialogs.filter((d) => d.title.toLowerCase().includes(q.toLowerCase()));
   const readMax = dialogs.find((d) => d.id === active?.id)?.readMax ?? 0;
-  const lastOut = [...all].reverse().find((m) => m.o && !ghost.ids.has(m.id))?.id;
-  const isUser = active?.entity?.className === 'User';
+  const lastOut = [...msgs].reverse().find((m) => m.o && !m.gone)?.id;
+  const isUser = dialogs.find((d) => d.id === active?.id)?.user;
 
   return (
     <div className={'app' + (active ? ' open' : '')}>
@@ -188,9 +158,9 @@ export default function Chat({ client, onLogout }) {
           <ul>
             {shown.map((d) => (
               <li key={d.id} className={d.id === active?.id ? 'on' : ''} onClick={() => setActive(d)}>
-                <Avatar client={client} entity={d.entity} id={d.id} title={d.title} size={56} />
+                <Avatar id={d.id} title={d.title} size={56} />
                 <span className="meta">
-                  <b>{d.title}{delChats.has(d.id) && ' 🗑️'}</b>
+                  <b>{d.title}{d.del && ' 🗑️'}{cfg.notify[d.id] === 'off' && ' 🔕'}</b>
                   {typing[d.id] ? <small className="typing">печатает <Dots /></small> : <small>{d.last}</small>}
                 </span>
                 <span className="side">
@@ -201,23 +171,27 @@ export default function Chat({ client, onLogout }) {
             ))}
             {!shown.length && <li className="empty">Чатов не найдено</li>}
           </ul>
-        </>) : (() => { const st = store.deletedStats(); return (
+        </>) : (
           <div className="profile">
-            {me && <Avatar client={client} entity={me} id="me" title={me.firstName || '?'} size={108} />}
+            <Avatar id="me" title={me?.firstName || '?'} size={108} />
             <h2>{[me?.firstName, me?.lastName].filter(Boolean).join(' ')}</h2>
             <p>{me?.username ? '@' + me.username : 'username не задан'}</p>
             {me?.phone && <p>+{me.phone}</p>}
             <div className="cells">
+              <button className="cell" onClick={toggleNotify}>
+                <span><b>Уведомления</b><small>Приходят, пока приложение закрыто</small></span>
+                <i className={'sw' + (notifOn ? ' on' : '')} />
+              </button>
               <button className="cell" onClick={toggleQuiet}>
                 <span><b>Тихое чтение</b><small>Собеседник не видит, что ты прочитал</small></span>
                 <i className={'sw' + (quiet ? ' on' : '')} />
               </button>
-              <div className="cell">
-                <span><b>Архив удалённых</b><small>{st.n} сообщений, чатов: {st.c}</small></span>
-              </div>
+              <div className="cell"><span><b>Архив удалённых</b><small>Чатов с удалёнными: {dialogs.filter((d) => d.del).length}</small></span></div>
             </div>
-            <button className="danger" onClick={logout}>Выйти из аккаунта</button>
-          </div>); })()}
+            <button className="danger" onClick={onLogout}>Выйти на этом устройстве</button>
+            <button className="danger" onClick={unlink}>Отвязать Telegram на сервере</button>
+          </div>
+        )}
         <nav className="tabs">
           <button className={tab === 'chats' ? 'on' : ''} onClick={() => setTab('chats')}><IconChat />Чаты</button>
           <button className={tab === 'profile' ? 'on' : ''} onClick={() => setTab('profile')}><IconUser />Профиль</button>
@@ -227,34 +201,35 @@ export default function Chat({ client, onLogout }) {
         {active ? (<>
           <header>
             <button className="ghost back" onClick={() => setActive(null)}>Назад</button>
-            <Avatar client={client} entity={active.entity} id={active.id} title={active.title} size={40} />
+            <Avatar id={active.id} title={active.title} size={40} />
             <span className="meta">
               <b className="title">{active.title}</b>
               {typing[active.id] && <small className="typing">печатает <Dots /></small>}
             </span>
-            <button className={'chip' + (quiet ? ' on' : '')} onClick={toggleQuiet}
-              title={quiet ? 'Тихое чтение: собеседник не увидит, что ты прочитал' : 'Сообщения помечаются прочитанными'}>
+            <button className="chip bell" onClick={toggleChat} title="Уведомления этого чата">{chatOn ? '🔔' : '🔕'}</button>
+            <button className={'chip' + (quiet ? ' on' : '')} onClick={toggleQuiet} title={quiet ? 'Тихое чтение включено' : 'Сообщения помечаются прочитанными'}>
               {quiet ? '🤫 Тихо' : '👁 Видно'}
             </button>
           </header>
           <div className="msgs">
-            {all.map((m) => {
-              const gone = ghost.ids.has(m.id);
-              const read = m.o && !gone && m.id <= readMax;
+            {msgs.map((m) => {
+              const read = m.o && !m.gone && m.id <= readMax;
+              const bare = m.k === 'sticker' || m.k === 'round';
               return (
-                <div key={m.id} className={'row ' + (m.o ? 'out' : 'in') + (gone ? ' gone' : '')}>
-                  {gone && m.o && <span className="bin" title="Удалено">🗑️</span>}
-                  <div className={'tape ' + (m.o ? 'out' : 'in')}>
+                <div key={m.id} className={'row ' + (m.o ? 'out' : 'in') + (m.gone ? ' gone' : '')}>
+                  {m.gone && m.o && <span className="bin" title="Удалено">🗑️</span>}
+                  <div className={'tape ' + (m.o ? 'out' : 'in') + (bare && !m.gone ? ' bare' : '')}>
                     {!m.o && !isUser && m.s && <i>{m.s}</i>}
-                    <span>{textOf(m)}</span>
+                    <Media m={m} chat={active.id} />
+                    {m.t && <span>{m.t}</span>}
                     <footer>
                       {m.id === lastOut && read && <em>прочитано</em>}
-                      {gone && <em className="del">удалено</em>}
+                      {m.gone && <em className="del">удалено</em>}
                       <time>{timeOf(m.dt)}</time>
-                      {m.o && !gone && <span className={'tick' + (read ? ' read' : '')}>{read ? '✓✓' : '✓'}</span>}
+                      {m.o && !m.gone && <span className={'tick' + (read ? ' read' : '')}>{read ? '✓✓' : '✓'}</span>}
                     </footer>
                   </div>
-                  {gone && !m.o && <span className="bin" title="Удалено">🗑️</span>}
+                  {m.gone && !m.o && <span className="bin" title="Удалено">🗑️</span>}
                 </div>
               );
             })}
@@ -266,6 +241,7 @@ export default function Chat({ client, onLogout }) {
           </form>
         </>) : <div className="blank">Выбери чат, чтобы начать</div>}
       </section>
+      {toast && <div className="toast">{toast}</div>}
     </div>
   );
 }

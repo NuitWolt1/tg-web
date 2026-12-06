@@ -101,7 +101,7 @@ aside li.empty { color: var(--dim); cursor: default; justify-content: center; }
 .row.gone .tape { opacity: .45; }
 .bin { font-size: 1.25rem; filter: drop-shadow(0 0 8px var(--c1)); }
 .tape em.del { color: #ff8fa8; text-shadow: 0 0 10px #ff6b8b; }
-.chip { margin-left: auto; background: #ffffff14; color: var(--dim); box-shadow: var(--rim); border: 1px solid #ffffff2b; padding: 8px 14px; font-weight: 600; white-space: nowrap; }
+.chip { margin-left: 0; background: #ffffff14; color: var(--dim); box-shadow: var(--rim); border: 1px solid #ffffff2b; padding: 8px 14px; font-weight: 600; white-space: nowrap; }
 .chip.on { color: #6dffb8; border-color: #6dffb866; box-shadow: var(--rim), 0 0 18px #6dffb844; text-shadow: 0 0 10px #6dffb8; }
 
 /* --- каркас приложения: без зума, под экран телефона --- */
@@ -144,3 +144,18 @@ aside li { padding: 11px 12px; }
   .composer { padding-bottom: calc(12px + env(safe-area-inset-bottom)); }
 }
 @media (prefers-reduced-motion: reduce) { .bar { animation: none; } }
+
+/* --- медиа, стикеры, уведомления --- */
+.pic { display: block; max-width: 100%; max-height: 340px; border-radius: 16px; margin: 2px 0 4px; }
+.stk { display: block; width: 168px; height: 168px; object-fit: contain; }
+.emo { display: block; font-size: 4.2rem; line-height: 1.1; }
+.round { display: block; width: 220px; height: 220px; border-radius: 50%; object-fit: cover; box-shadow: 0 0 26px color-mix(in srgb, var(--c2) 45%, transparent); }
+.aud { display: flex; align-items: center; gap: 8px; }
+.aud audio { width: min(230px, 56vw); height: 38px; }
+.lost { opacity: .8; font-style: italic; }
+.tape a { color: inherit; font-weight: 700; }
+.tape.bare { background: none; border: 0; box-shadow: none; backdrop-filter: none; padding: 0; }
+.tape.bare footer { justify-content: flex-start; }
+.bell { padding: 8px 12px; margin-left: auto; }
+.bell + .chip { margin-left: 0; }
+.toast { position: fixed; left: 50%; bottom: calc(96px + env(safe-area-inset-bottom)); transform: translateX(-50%); z-index: 10; max-width: min(420px, 90vw); padding: 12px 18px; border-radius: 18px; background: #0a0a14ee; border: 1px solid #ffffff33; box-shadow: var(--rim), 0 12px 36px #000a; text-align: center; font-size: .92rem; }

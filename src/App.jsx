@@ -1,25 +1,20 @@
 import { useEffect, useState } from 'react';
 import Login from './Login.jsx';
 import Chat from './Chat.jsx';
-import { loadSaved, makeClient, clearSaved } from './tg.js';
+import { api, getCfg, clearCfg } from './api.js';
 
 export default function App() {
-  const [client, setClient] = useState(null);
-  const [booting, setBooting] = useState(!!loadSaved());
+  const [view, setView] = useState(getCfg() ? 'boot' : 'login');
+  const [step, setStep] = useState('server');
 
   useEffect(() => {
-    const s = loadSaved();
-    if (!s) return;
-    (async () => {
-      try {
-        const c = makeClient(s.apiId, s.apiHash, s.session);
-        await c.connect();
-        if (await c.checkAuthorization()) setClient(c); else clearSaved();
-      } catch { /* остаёмся на экране входа */ }
-      setBooting(false);
-    })();
+    if (view !== 'boot') return;
+    api('/api/status')
+      .then((s) => { if (s.authorized) setView('chat'); else { setStep('creds'); setView('login'); } })
+      .catch(() => setView('login'));
   }, []);
 
-  if (booting) return <div className="boot">Подключаюсь…</div>;
-  return client ? <Chat client={client} onLogout={() => setClient(null)} /> : <Login onReady={setClient} />;
+  if (view === 'boot') return <div className="boot">Подключаюсь…</div>;
+  if (view === 'chat') return <Chat onLogout={() => { clearCfg(); setStep('server'); setView('login'); }} />;
+  return <Login step={step} onReady={() => setView('chat')} />;
 }
