@@ -1,0 +1,39 @@
+name: Unpack zip
+
+on:
+  push:
+    paths:
+      - '*.zip'
+
+permissions:
+  contents: write
+
+jobs:
+  unpack:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Unzip into repo root
+        run: |
+          shopt -s nullglob
+          zips=(*.zip)
+          [ ${#zips[@]} -eq 0 ] && exit 0
+          mkdir _tmp
+          unzip -q "${zips[0]}" -d _tmp
+          # если в архиве одна папка верхнего уровня, берём её содержимое
+          if [ "$(ls -A _tmp | wc -l)" = "1" ] && [ -d "_tmp/$(ls _tmp)" ]; then
+            SRC="_tmp/$(ls _tmp)"
+          else
+            SRC="_tmp"
+          fi
+          cp -a "$SRC"/. .
+          rm -rf _tmp "${zips[0]}"
+
+      - name: Commit result
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "Unpack zip" || exit 0
+          git push
