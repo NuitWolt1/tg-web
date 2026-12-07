@@ -1,15 +1,21 @@
-import { useEffect, useRef, useState } from 'react';
-import { api, url, wsUrl } from './api.js';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Api } from 'telegram';
+import { NewMessage, Raw } from 'telegram/events';
+import { getPeerId } from 'telegram/Utils';
+import { clearSaved } from './tg.js';
+import * as store from './store.js';
 import Avatar from './Avatar.jsx';
+import Media from './Media.jsx';
+import Recorder from './Recorder.jsx';
+import Stickers from './Stickers.jsx';
 
 const timeOf = (s) => new Date(s * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-const when = (s) => {
-  if (!s) return '';
-  const t = new Date(s * 1000);
-  return t.toDateString() === new Date().toDateString() ? timeOf(s) : t.toLocaleDateString([], { day: 'numeric', month: 'short' });
+const when = (d) => {
+  if (!d) return '';
+  const t = new Date(d?.getTime ? d.getTime() : d * 1000);
+  return t.toDateString() === new Date().toDateString() ? t.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : t.toLocaleDateString([], { day: 'numeric', month: 'short' });
 };
-const fmt = (s = 0) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
-const LABEL = { photo: 'Фото', voice: 'Голосовое', round: 'Видеосообщение', video: 'Видео', audio: 'Аудио', file: 'Файл', sticker: 'Стикер', other: 'Вложение' };
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const Dots = () => <span className="dots"><i /><i /><i /></span>;
 const Logo = () => (
   <svg viewBox="0 0 48 48" width="34" height="34" aria-label="Логотип">
@@ -23,127 +29,189 @@ const Logo = () => (
 const ico = { width: 18, height: 18, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 2, strokeLinecap: 'round', strokeLinejoin: 'round' };
 const IconChat = () => <svg {...ico}><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z" /></svg>;
 const IconUser = () => <svg {...ico}><circle cx="12" cy="8" r="4" /><path d="M4 21a8 8 0 0 1 16 0" /></svg>;
+const NOGHOST = { ids: new Set(), recs: [] };
 
-function Media({ m, chat }) {
-  if (!m.k) return null;
-  if (m.gone) return <span className="lost">[{LABEL[m.k]} удалено]</span>;
-  const src = url(`/api/media?chat=${encodeURIComponent(chat)}&id=${m.id}`);
-  if (m.k === 'photo') return <img className="pic" src={src} loading="lazy" alt="" />;
-  if (m.k === 'sticker') return m.mime === 'image/webp' ? <img className="stk" src={src} alt={m.e} /> : <span className="emo">{m.e || '🙂'}</span>;
-  if (m.k === 'voice' || m.k === 'audio') return <span className="aud"><audio controls preload="none" src={src} /><small>{fmt(m.dur)}</small></span>;
-  if (m.k === 'round') return <video className="round" src={src} controls playsInline preload="metadata" />;
-  if (m.k === 'video') return <video className="pic" src={src} controls playsInline preload="metadata" />;
-  if (m.k === 'file') return <a href={src} download={m.name}>📎 {m.name}</a>;
-  return <span className="lost">[{LABEL.other}]</span>;
-}
+const notify = async (title, body, tag) => {
+  try {
+    const reg = await navigator.serviceWorker?.getRegistration();
+    if (reg) await reg.showNotification(title, { body, icon: '/icon-192.png', tag, renotify: true });
+    else new Notification(title, { body, tag });
+  } catch {}
+};
 
-const b64 = (s) => { const r = atob((s + '='.repeat((4 - (s.length % 4)) % 4)).replace(/-/g, '+').replace(/_/g, '/')); return Uint8Array.from([...r].map((c) => c.charCodeAt(0))); };
-async function enablePush(vapid) {
-  if (!vapid) throw new Error('На сервере не заданы ключи VAPID');
-  if (!('serviceWorker' in navigator) || !('PushManager' in window)) throw new Error('Уведомления недоступны. На iPhone добавь сайт на экран «Домой» (iOS 16.4+)');
-  if ((await Notification.requestPermission()) !== 'granted') throw new Error('Разрешение на уведомления не выдано');
-  const reg = await navigator.serviceWorker.register('/sw.js');
-  await navigator.serviceWorker.ready;
-  const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64(vapid) });
-  await api('/api/push', { sub: sub.toJSON() });
-}
-
-export default function Chat({ onLogout }) {
+export default function Chat({ client, onLogout }) {
   const [dialogs, setDialogs] = useState([]);
   const [active, setActive] = useState(null);
   const [msgs, setMsgs] = useState([]);
+  const [ghost, setGhost] = useState(NOGHOST);
+  const [delChats, setDelChats] = useState(() => store.chatsWithDeleted());
   const [tab, setTab] = useState('chats');
   const [me, setMe] = useState(null);
   const [typing, setTyping] = useState({});
-  const [quiet, setQuietState] = useState(() => localStorage.getItem('tg-web:quiet') !== '0');
-  const [cfg, setCfgState] = useState({ notifyDefault: true, notify: {} });
-  const [vapid, setVapid] = useState('');
+  const [quiet, setQuietState] = useState(store.getQuiet);
+  const [nt, setNt] = useState(store.getNotif);
   const [text, setText] = useState('');
   const [q, setQ] = useState('');
+  const [pickOpen, setPickOpen] = useState(false);
+  const [rec, setRec] = useState(null);
   const [toast, setToast] = useState('');
-  const activeRef = useRef(null), quietRef = useRef(quiet), timers = useRef({}), endRef = useRef(null);
-  activeRef.current = active; quietRef.current = quiet;
+  const activeRef = useRef(null), quietRef = useRef(quiet), ntRef = useRef(nt), dialogsRef = useRef([]);
+  const raw = useRef(new Map()), timers = useRef({}), endRef = useRef(null);
+  activeRef.current = active; quietRef.current = quiet; ntRef.current = nt; dialogsRef.current = dialogs;
 
   const say = (t) => { setToast(t); setTimeout(() => setToast(''), 4500); };
-  const reloadDialogs = () => api('/api/dialogs').then(setDialogs).catch(() => {});
-  const loadMsgs = (c) => api('/api/messages?chat=' + encodeURIComponent(c)).then((r) => { if (activeRef.current?.id === c) setMsgs(r); }).catch(() => {});
-  const markRead = (c) => { if (!quietRef.current) api('/api/read', { chat: c }).catch(() => {}); };
   const flagTyping = (id, on) => {
     clearTimeout(timers.current[id]);
     setTyping((t) => { const n = { ...t }; if (on) n[id] = 1; else delete n[id]; return n; });
     if (on) timers.current[id] = setTimeout(() => flagTyping(id, false), 6000);
   };
+  const readIfLoud = (entity) => { if (!quietRef.current) client.markAsRead(entity).catch(() => {}); };
+  const isOn = (c) => { const n = ntRef.current, m = n.mode[c]; return m === 'on' || (m !== 'off' && n.all); };
+  const afterDelete = (changed) => {
+    if (!changed.length) return;
+    setDelChats(store.chatsWithDeleted());
+    const a = activeRef.current;
+    if (a && changed.includes(a.id)) setGhost(store.ghostsOf(a.id));
+  };
+  const keep = (cid, m) => raw.current.set(cid + ':' + m.id, m);
+
+  const loadDialogs = async () => {
+    const ds = await client.getDialogs({ limit: 60 });
+    const list = ds.map((d) => ({
+      id: String(d.id), entity: d.entity, title: d.title || 'Без названия', last: store.previewOf(d.message),
+      date: d.message?.date, unread: d.unreadCount, readMax: d.dialog?.readOutboxMaxId ?? 0, user: d.entity?.className === 'User',
+    }));
+    setDialogs(list);
+    return list;
+  };
+
+  const sync = async (list) => {
+    for (const d of list.slice(0, 25)) {
+      try {
+        const live = await client.getMessages(d.entity, { limit: 40 });
+        const liveIds = live.map((m) => m.id), changed = [];
+        if (store.reconcile(d.id, liveIds)) changed.push(d.id);
+        const lo = liveIds.length ? Math.min(...liveIds) : Infinity;
+        const old = store.storedIds(d.id, 100).filter((id) => id < lo);
+        if (old.length) {
+          const r = await client.getMessages(d.entity, { ids: old });
+          if (r.length === old.length) {
+            const gone = old.filter((id, i) => !r[i] || r[i].className === 'MessageEmpty');
+            if (gone.length && !(gone.length === old.length && old.length >= 5) && store.markDeleted(gone, d.id).length) changed.push(d.id);
+          }
+        }
+        store.remember(d.id, live.map(store.plain));
+        afterDelete(changed);
+      } catch {}
+      await sleep(200);
+    }
+  };
 
   useEffect(() => {
-    api('/api/me').then(setMe).catch(() => {});
-    api('/api/settings').then(setCfgState).catch(() => {});
-    api('/api/status').then((s) => setVapid(s.vapid || '')).catch(() => {});
-    let ws, stop = false, t, dt;
-    const later = () => { clearTimeout(dt); dt = setTimeout(reloadDialogs, 400); };
-    const open = () => {
-      ws = new WebSocket(wsUrl());
-      ws.onopen = () => { reloadDialogs(); if (activeRef.current) loadMsgs(activeRef.current.id); ws.send(JSON.stringify({ type: 'vis', v: !document.hidden })); };
-      ws.onmessage = (e) => {
-        const ev = JSON.parse(e.data), a = activeRef.current;
-        if (ev.type === 'msg') {
-          flagTyping(ev.chat, false);
-          if (a?.id === ev.chat) { setMsgs((c) => (c.some((x) => x.id === ev.m.id) ? c : [...c, ev.m])); markRead(ev.chat); }
-          later();
-        } else if (ev.type === 'typing') flagTyping(ev.chat, ev.on);
-        else if (ev.type === 'read') setDialogs((ds) => ds.map((d) => (d.id === ev.chat ? { ...d, readMax: ev.maxId } : d)));
-        else if (ev.type === 'del') { if (a?.id === ev.chat) setMsgs((c) => c.map((m) => (ev.ids.includes(m.id) ? { ...m, gone: true } : m))); later(); }
-      };
-      ws.onclose = () => { if (!stop) t = setTimeout(open, 2000); };
+    client.getMe().then(setMe).catch(() => {});
+    loadDialogs().then(sync);
+    const onMsg = (ev) => {
+      const m = ev.message, cid = String(m.chatId), p = store.plain(m);
+      store.remember(cid, [p]); keep(cid, m);
+      flagTyping(cid, false);
+      if (cid === activeRef.current?.id) { setMsgs((cur) => (cur.some((x) => x.id === p.id) ? cur : [...cur, p])); readIfLoud(activeRef.current.entity); }
+      if (!m.out && typeof Notification !== 'undefined' && Notification.permission === 'granted' && isOn(cid) && (document.hidden || cid !== activeRef.current?.id)) {
+        const d = dialogsRef.current.find((x) => x.id === cid);
+        const who = d && !d.user && p.s ? p.s + ': ' : '';
+        notify(d?.title || 'Новое сообщение', who + (p.t || (p.k === 'sticker' ? (p.e || '') + ' Стикер' : store.LABEL[p.k] || '')), cid);
+      }
+      loadDialogs();
     };
-    const vis = () => {
-      if (!ws || ws.readyState > 1) { clearTimeout(t); open(); }
-      else if (ws.readyState === 1) ws.send(JSON.stringify({ type: 'vis', v: !document.hidden }));
+    const onRaw = (u) => {
+      const stop = (a) => !(a instanceof Api.SendMessageCancelAction);
+      if (u instanceof Api.UpdateReadHistoryOutbox) {
+        const id = String(getPeerId(u.peer));
+        setDialogs((ds) => ds.map((d) => (d.id === id ? { ...d, readMax: u.maxId } : d)));
+      } else if (u instanceof Api.UpdateUserTyping) flagTyping(String(u.userId), stop(u.action));
+      else if (u instanceof Api.UpdateChatUserTyping) flagTyping(String(getPeerId(new Api.PeerChat({ chatId: u.chatId }))), stop(u.action));
+      else if (u instanceof Api.UpdateChannelUserTyping) flagTyping(String(getPeerId(new Api.PeerChannel({ channelId: u.channelId }))), stop(u.action));
+      else if (u instanceof Api.UpdateDeleteMessages) afterDelete(store.markDeleted(u.messages));
+      else if (u instanceof Api.UpdateDeleteChannelMessages) afterDelete(store.markDeleted(u.messages, String(getPeerId(new Api.PeerChannel({ channelId: u.channelId })))));
     };
-    document.addEventListener('visibilitychange', vis);
-    open();
-    return () => { stop = true; clearTimeout(t); document.removeEventListener('visibilitychange', vis); ws?.close(); };
+    const e1 = new NewMessage({});
+    const e2 = new Raw({ types: [Api.UpdateReadHistoryOutbox, Api.UpdateUserTyping, Api.UpdateChatUserTyping, Api.UpdateChannelUserTyping, Api.UpdateDeleteMessages, Api.UpdateDeleteChannelMessages] });
+    client.addEventHandler(onMsg, e1); client.addEventHandler(onRaw, e2);
+    return () => { client.removeEventHandler(onMsg, e1); client.removeEventHandler(onRaw, e2); };
   }, []);
 
   useEffect(() => {
     if (!active) return;
-    setMsgs([]);
-    loadMsgs(active.id).then(() => markRead(active.id));
+    setMsgs([]); setGhost(store.ghostsOf(active.id));
+    client.getMessages(active.entity, { limit: 60 }).then((r) => {
+      const rev = [...r].reverse(); rev.forEach((m) => keep(active.id, m));
+      const p = rev.map(store.plain);
+      if (store.reconcile(active.id, p.map((x) => x.id))) afterDelete([active.id]);
+      store.remember(active.id, p);
+      setMsgs(p); setGhost(store.ghostsOf(active.id));
+      readIfLoud(active.entity);
+    });
   }, [active?.id]);
-  useEffect(() => { endRef.current?.scrollIntoView(); }, [msgs]);
+
+  const all = useMemo(() => {
+    const have = new Set(msgs.map((m) => m.id));
+    return [...msgs, ...ghost.recs.filter((g) => !have.has(g.id))].sort((a, b) => a.dt - b.dt || a.id - b.id);
+  }, [msgs, ghost]);
+  useEffect(() => { endRef.current?.scrollIntoView(); }, [all]);
 
   const toggleQuiet = () => {
-    const v = !quiet; setQuietState(v); localStorage.setItem('tg-web:quiet', v ? '1' : '0');
-    if (!v && active) api('/api/read', { chat: active.id }).catch(() => {});
+    const v = !quiet; setQuietState(v); store.setQuiet(v);
+    if (!v && active) client.markAsRead(active.entity).catch(() => {});
   };
+  const saveNt = (v) => { setNt(v); store.setNotif(v); };
   const permOk = typeof Notification !== 'undefined' && Notification.permission === 'granted';
-  const notifOn = cfg.notifyDefault && permOk;
-  const toggleNotify = async () => {
-    try {
-      if (!notifOn) await enablePush(vapid);
-      setCfgState(await api('/api/settings', { notifyDefault: !notifOn }));
-    } catch (e) { say(e.message); }
+  const toggleNotif = async () => {
+    if (nt.all) return saveNt({ ...nt, all: false });
+    if (typeof Notification === 'undefined') return say('Уведомления недоступны. На iPhone добавь сайт на экран «Домой» (iOS 16.4+)');
+    if ((await Notification.requestPermission()) !== 'granted') return say('Разрешение на уведомления не выдано');
+    await navigator.serviceWorker?.register('/sw.js').catch(() => {});
+    saveNt({ ...nt, all: true });
   };
-  const mode = active && cfg.notify[active.id];
-  const chatOn = active && (mode === 'on' || (mode !== 'off' && cfg.notifyDefault));
-  const toggleChat = async () => {
+  const chatOn = active && isOn(active.id);
+  const toggleChat = () => {
     if (!chatOn && !permOk) say('Сначала включи уведомления в профиле');
-    setCfgState(await api('/api/settings', { chat: active.id, mode: chatOn ? 'off' : 'on' }));
+    saveNt({ ...nt, mode: { ...nt.mode, [active.id]: chatOn ? 'off' : 'on' } });
   };
 
+  const push = (sent) => { const p = { ...store.plain(sent), o: true }; keep(active.id, sent); store.remember(active.id, [p]); setMsgs((c) => (c.some((x) => x.id === p.id) ? c : [...c, p])); };
   const send = async (e) => {
     e.preventDefault();
     const t = text.trim();
     if (!t || !active) return;
     setText('');
-    try { const s = await api('/api/send', { chat: active.id, text: t }); setMsgs((c) => (c.some((x) => x.id === s.id) ? c : [...c, s])); }
-    catch (err) { say(err.message); setText(t); }
+    try { push(await client.sendMessage(active.entity, { message: t })); } catch (err) { say(err.errorMessage || err.message); setText(t); }
   };
-  const unlink = async () => { if (confirm('Отвязать Telegram на сервере? Придётся войти заново.')) { await api('/api/logout', {}).catch(() => {}); onLogout(); } };
+  const sendSticker = async (doc) => {
+    setPickOpen(false);
+    try { push(await client.sendFile(active.entity, { file: doc })); } catch (err) { say('Не удалось отправить стикер'); }
+  };
+  const sendRec = async ({ blob, mode, dur }) => {
+    setRec(null);
+    try {
+      const round = mode === 'round', type = blob.type.split(';')[0] || (round ? 'video/mp4' : 'audio/mp4');
+      const name = round ? 'round.' + (type.includes('mp4') ? 'mp4' : 'webm') : 'voice.' + (type.includes('mp4') ? 'm4a' : 'webm');
+      const file = new File([blob], name, { type });
+      const attributes = round
+        ? [new Api.DocumentAttributeVideo({ roundMessage: true, duration: dur, w: 384, h: 384 })]
+        : [new Api.DocumentAttributeAudio({ voice: true, duration: dur })];
+      push(await client.sendFile(active.entity, { file, voiceNote: !round, videoNote: round, attributes }));
+    } catch (err) { say('Не удалось отправить: ' + (err.errorMessage || err.message)); }
+  };
+
+  const logout = async () => {
+    try { await client.invoke(new Api.auth.LogOut()); } catch {}
+    store.clearStore(); clearSaved(); onLogout();
+  };
 
   const shown = dialogs.filter((d) => d.title.toLowerCase().includes(q.toLowerCase()));
   const readMax = dialogs.find((d) => d.id === active?.id)?.readMax ?? 0;
-  const lastOut = [...msgs].reverse().find((m) => m.o && !m.gone)?.id;
-  const isUser = dialogs.find((d) => d.id === active?.id)?.user;
+  const lastOut = [...all].reverse().find((m) => m.o && !ghost.ids.has(m.id))?.id;
+  const isUser = active?.entity?.className === 'User';
+  const notifOn = nt.all && permOk;
 
   return (
     <div className={'app' + (active ? ' open' : '')}>
@@ -158,9 +226,9 @@ export default function Chat({ onLogout }) {
           <ul>
             {shown.map((d) => (
               <li key={d.id} className={d.id === active?.id ? 'on' : ''} onClick={() => setActive(d)}>
-                <Avatar id={d.id} title={d.title} size={56} />
+                <Avatar client={client} entity={d.entity} id={d.id} title={d.title} size={56} />
                 <span className="meta">
-                  <b>{d.title}{d.del && ' 🗑️'}{cfg.notify[d.id] === 'off' && ' 🔕'}</b>
+                  <b>{d.title}{delChats.has(d.id) && ' 🗑️'}{nt.mode[d.id] === 'off' && ' 🔕'}</b>
                   {typing[d.id] ? <small className="typing">печатает <Dots /></small> : <small>{d.last}</small>}
                 </span>
                 <span className="side">
@@ -171,27 +239,25 @@ export default function Chat({ onLogout }) {
             ))}
             {!shown.length && <li className="empty">Чатов не найдено</li>}
           </ul>
-        </>) : (
+        </>) : (() => { const st = store.deletedStats(); return (
           <div className="profile">
-            <Avatar id="me" title={me?.firstName || '?'} size={108} />
+            <Avatar client={client} entity={me} id="me" title={me?.firstName || '?'} size={108} />
             <h2>{[me?.firstName, me?.lastName].filter(Boolean).join(' ')}</h2>
             <p>{me?.username ? '@' + me.username : 'username не задан'}</p>
             {me?.phone && <p>+{me.phone}</p>}
             <div className="cells">
-              <button className="cell" onClick={toggleNotify}>
-                <span><b>Уведомления</b><small>Приходят, пока приложение закрыто</small></span>
+              <button className="cell" onClick={toggleNotif}>
+                <span><b>Уведомления</b><small>Работают, пока приложение открыто или только свёрнуто</small></span>
                 <i className={'sw' + (notifOn ? ' on' : '')} />
               </button>
               <button className="cell" onClick={toggleQuiet}>
                 <span><b>Тихое чтение</b><small>Собеседник не видит, что ты прочитал</small></span>
                 <i className={'sw' + (quiet ? ' on' : '')} />
               </button>
-              <div className="cell"><span><b>Архив удалённых</b><small>Чатов с удалёнными: {dialogs.filter((d) => d.del).length}</small></span></div>
+              <div className="cell"><span><b>Архив удалённых</b><small>{st.n} сообщений, чатов: {st.c}</small></span></div>
             </div>
-            <button className="danger" onClick={onLogout}>Выйти на этом устройстве</button>
-            <button className="danger" onClick={unlink}>Отвязать Telegram на сервере</button>
-          </div>
-        )}
+            <button className="danger" onClick={logout}>Выйти из аккаунта</button>
+          </div>); })()}
         <nav className="tabs">
           <button className={tab === 'chats' ? 'on' : ''} onClick={() => setTab('chats')}><IconChat />Чаты</button>
           <button className={tab === 'profile' ? 'on' : ''} onClick={() => setTab('profile')}><IconUser />Профиль</button>
@@ -201,46 +267,49 @@ export default function Chat({ onLogout }) {
         {active ? (<>
           <header>
             <button className="ghost back" onClick={() => setActive(null)}>Назад</button>
-            <Avatar id={active.id} title={active.title} size={40} />
+            <Avatar client={client} entity={active.entity} id={active.id} title={active.title} size={40} />
             <span className="meta">
               <b className="title">{active.title}</b>
               {typing[active.id] && <small className="typing">печатает <Dots /></small>}
             </span>
             <button className="chip bell" onClick={toggleChat} title="Уведомления этого чата">{chatOn ? '🔔' : '🔕'}</button>
-            <button className={'chip' + (quiet ? ' on' : '')} onClick={toggleQuiet} title={quiet ? 'Тихое чтение включено' : 'Сообщения помечаются прочитанными'}>
-              {quiet ? '🤫 Тихо' : '👁 Видно'}
-            </button>
+            <button className={'chip' + (quiet ? ' on' : '')} onClick={toggleQuiet}>{quiet ? '🤫 Тихо' : '👁 Видно'}</button>
           </header>
           <div className="msgs">
-            {msgs.map((m) => {
-              const read = m.o && !m.gone && m.id <= readMax;
-              const bare = m.k === 'sticker' || m.k === 'round';
+            {all.map((m) => {
+              const gone = ghost.ids.has(m.id), read = m.o && !gone && m.id <= readMax, bare = (m.k === 'sticker' || m.k === 'round') && !gone;
               return (
-                <div key={m.id} className={'row ' + (m.o ? 'out' : 'in') + (m.gone ? ' gone' : '')}>
-                  {m.gone && m.o && <span className="bin" title="Удалено">🗑️</span>}
-                  <div className={'tape ' + (m.o ? 'out' : 'in') + (bare && !m.gone ? ' bare' : '')}>
+                <div key={m.id} className={'row ' + (m.o ? 'out' : 'in') + (gone ? ' gone' : '')}>
+                  {gone && m.o && <span className="bin" title="Удалено">🗑️</span>}
+                  <div className={'tape ' + (m.o ? 'out' : 'in') + (bare ? ' bare' : '')}>
                     {!m.o && !isUser && m.s && <i>{m.s}</i>}
-                    <Media m={m} chat={active.id} />
+                    <Media client={client} raw={raw.current.get(active.id + ':' + m.id)} m={{ ...m, gone }} ck={active.id} />
                     {m.t && <span>{m.t}</span>}
                     <footer>
                       {m.id === lastOut && read && <em>прочитано</em>}
-                      {m.gone && <em className="del">удалено</em>}
+                      {gone && <em className="del">удалено</em>}
                       <time>{timeOf(m.dt)}</time>
-                      {m.o && !m.gone && <span className={'tick' + (read ? ' read' : '')}>{read ? '✓✓' : '✓'}</span>}
+                      {m.o && !gone && <span className={'tick' + (read ? ' read' : '')}>{read ? '✓✓' : '✓'}</span>}
                     </footer>
                   </div>
-                  {m.gone && !m.o && <span className="bin" title="Удалено">🗑️</span>}
+                  {gone && !m.o && <span className="bin" title="Удалено">🗑️</span>}
                 </div>
               );
             })}
             <div ref={endRef} />
           </div>
+          {pickOpen && <Stickers client={client} onPick={sendSticker} />}
           <form className="composer" onSubmit={send}>
+            <button type="button" className="ib" onClick={() => setPickOpen((p) => !p)} title="Стикеры">😊</button>
             <input value={text} onChange={(e) => setText(e.target.value)} placeholder="Сообщение" />
-            <button>Отправить</button>
+            {text.trim() ? <button>Отправить</button> : (<>
+              <button type="button" className="ib" onClick={() => setRec('voice')} title="Голосовое">🎤</button>
+              <button type="button" className="ib" onClick={() => setRec('round')} title="Видеосообщение">⭕</button>
+            </>)}
           </form>
         </>) : <div className="blank">Выбери чат, чтобы начать</div>}
       </section>
+      {rec && <Recorder mode={rec} onDone={sendRec} onCancel={() => setRec(null)} />}
       {toast && <div className="toast">{toast}</div>}
     </div>
   );

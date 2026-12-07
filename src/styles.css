@@ -159,3 +159,22 @@ aside li { padding: 11px 12px; }
 .bell { padding: 8px 12px; margin-left: auto; }
 .bell + .chip { margin-left: 0; }
 .toast { position: fixed; left: 50%; bottom: calc(96px + env(safe-area-inset-bottom)); transform: translateX(-50%); z-index: 10; max-width: min(420px, 90vw); padding: 12px 18px; border-radius: 18px; background: #0a0a14ee; border: 1px solid #ffffff33; box-shadow: var(--rim), 0 12px 36px #000a; text-align: center; font-size: .92rem; }
+
+/* --- запись, стикеры, кнопки композера --- */
+.ib { flex: none; width: 46px; height: 46px; padding: 0; border-radius: 50%; background: #ffffff14; color: var(--text); font-size: 1.25rem; box-shadow: var(--rim); border: 1px solid #ffffff2b; }
+.load { background: #ffffff18; color: var(--text); box-shadow: var(--rim); padding: 8px 14px; font-weight: 600; }
+.opus { background: #ffffff1c; color: inherit; box-shadow: var(--rim); padding: 8px 16px; }
+.pick { border-top: 1px solid #ffffff1a; padding: 8px 12px 10px; max-height: 38%; overflow-y: auto; }
+.tabsrow { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 8px; }
+.tabsrow button { flex: none; background: #ffffff12; color: var(--dim); box-shadow: none; padding: 6px 12px; font-size: .82rem; }
+.tabsrow button.on { background: #fff; color: var(--ink); }
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(76px, 1fr)); gap: 6px; }
+.sk { aspect-ratio: 1; padding: 4px; background: #ffffff0d; box-shadow: none; border-radius: 16px; }
+.sk img { width: 100%; height: 100%; object-fit: contain; }
+.rec { position: fixed; inset: 0; z-index: 20; display: grid; place-items: center; background: #05050cd0; backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px); }
+.recbox { display: grid; justify-items: center; gap: 14px; padding: 24px; }
+.recbox p { margin: 0; font: 700 1.3rem var(--display); display: flex; align-items: center; gap: 10px; }
+.recbtn { display: flex; gap: 12px; }
+.round.big { width: min(280px, 70vw); height: min(280px, 70vw); transform: scaleX(-1); }
+.mic { font-size: 4.5rem; filter: drop-shadow(0 0 20px var(--c1)); }
+.dot { width: 12px; height: 12px; border-radius: 50%; background: #ff4d6d; box-shadow: 0 0 14px #ff4d6d; animation: blink 1s infinite; }
