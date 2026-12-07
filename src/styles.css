@@ -203,3 +203,46 @@ aside li.hd:hover { background: none; }
 .rng b { color: var(--text); }
 .rng input { grid-column: 1 / -1; padding: 0; background: none; border: 0; box-shadow: none; border-radius: 0; backdrop-filter: none; accent-color: var(--c2); }
 @media (max-width: 720px) { .ib { width: 42px; height: 42px; font-size: 1.1rem; } .composer { gap: 8px; } }
+
+.f-b { font-weight: 800; }
+.f-i { font-style: italic; }
+.f-u { text-decoration: underline; }
+.f-s { text-decoration: line-through; }
+.f-m { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: .92em; background: #00000040; border-radius: 6px; padding: 1px 5px; }
+.f-pre { display: inline-block; padding: 6px 10px; }
+.spoiler { filter: blur(6px); cursor: pointer; transition: filter .2s; }
+.spoiler.open { filter: none; cursor: auto; }
+
+.rx { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 2px; }
+.rc { padding: 3px 10px; font-size: .84rem; font-weight: 700; background: #ffffff1c; color: var(--text); box-shadow: none; border: 1px solid #ffffff2e; }
+.rc.me { background: #fff; color: var(--ink); border-color: #fff; }
+.rxbar { display: flex; gap: 4px; max-width: min(560px, 86%); overflow-x: auto; padding: 6px; border-radius: 999px; background: #0a0a14d8; border: 1px solid #ffffff2e; box-shadow: var(--rim), 0 10px 28px #000a; scrollbar-width: none; }
+.rxbar::-webkit-scrollbar { display: none; }
+.rxbar.out { align-self: flex-end; }
+.rxbar.in { align-self: flex-start; }
+.rxbar button { flex: none; width: 40px; height: 40px; padding: 0; font-size: 1.35rem; background: transparent; box-shadow: none; border-radius: 50%; }
+.rxbar button.on { background: #ffffff30; }
+
+.tools { display: grid; gap: 14px; padding: 12px 14px; border-top: 1px solid #ffffff1a; max-height: 46%; overflow-y: auto; }
+.tgroup { display: grid; gap: 8px; }
+.tgroup > b { font: 700 .72rem var(--display); letter-spacing: .08em; text-transform: uppercase; color: var(--dim); }
+.tgroup small { color: var(--dim); font-size: .8rem; line-height: 1.4; }
+.tgroup .pills button.f-b { font-weight: 800; }
+.tgroup .pills button.f-i { font-style: italic; }
+.tgroup .pills button.f-u { text-decoration: underline; }
+.tgroup .pills button.f-s { text-decoration: line-through; }
+.tgroup .pills button.f-m { font-family: ui-monospace, Menlo, Consolas, monospace; background: #ffffff12; border-radius: 999px; }
+.tgroup .pills button.f-m.on { background: #fff; }
+.two { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.two label { display: grid; gap: 6px; color: var(--dim); font-size: .85rem; }
+.two input { border-radius: 16px; }
+.two input:disabled { opacity: .5; }
+.ib.act { color: #6dffb8; border-color: #6dffb866; box-shadow: var(--rim), 0 0 16px #6dffb833; }
+.ib svg { display: block; margin: auto; }
+
+@media (max-width: 720px) {
+  .composer { gap: 6px; padding-left: 10px; padding-right: 10px; }
+  .composer .ib { width: 38px; height: 38px; font-size: 1.05rem; }
+  .composer input { min-width: 0; padding: 10px 12px; }
+  .composer > button:not(.ib) { padding: 10px 14px; }
+}

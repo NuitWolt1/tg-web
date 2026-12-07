@@ -27,12 +27,24 @@ export function kindOf(m) {
   return { k: 'other' };
 }
 
+const ENT = { MessageEntityBold: 'b', MessageEntityItalic: 'i', MessageEntityUnderline: 'u', MessageEntityStrike: 's', MessageEntityCode: 'm', MessageEntityPre: 'pre', MessageEntitySpoiler: 'sp', MessageEntityTextUrl: 'a', MessageEntityUrl: 'url' };
+export const entsOf = (m) => {
+  const r = (m.entities || []).filter((e) => ENT[e.className]).map((e) => ({ k: ENT[e.className], o: e.offset, l: e.length, ...(e.url ? { u: e.url } : {}) }));
+  return r.length ? r : undefined;
+};
+export const reactsOf = (rs) => {
+  const r = (rs?.results || []).filter((x) => x.reaction?.emoticon).map((x) => ({ e: x.reaction.emoticon, n: x.count, c: x.chosenOrder != null }));
+  return r.length ? r : undefined;
+};
+
 export const plain = (m) => ({
   id: m.id,
   t: m.message || (m.media ? '' : m.action ? '[служебное]' : ''),
   o: !!m.out,
   dt: m.date?.getTime ? Math.floor(m.date.getTime() / 1000) : m.date,
   s: m.sender?.firstName || '',
+  en: entsOf(m),
+  r: reactsOf(m.reactions),
   ...kindOf(m),
 });
 export const previewOf = (m) => { if (!m) return ''; const p = plain(m); return p.t || (p.k === 'sticker' ? (p.e || '') + ' Стикер' : LABEL[p.k] || ''); };
@@ -43,6 +55,12 @@ export function remember(c, list) {
   list.forEach((x) => by.set(x.id, { ...by.get(x.id), ...x, s: x.s || by.get(x.id)?.s || '' }));
   const all = [...by.values()].sort((a, b) => a.id - b.id);
   v.m = [...all.filter((x) => d.has(x.id)), ...all.filter((x) => !d.has(x.id)).slice(-300)].sort((a, b) => a.id - b.id);
+  save(c, v);
+}
+export function patch(c, id, f) {
+  const v = load(c), i = v.m.findIndex((x) => x.id === id);
+  if (i < 0) return;
+  v.m[i] = { ...v.m[i], ...f };
   save(c, v);
 }
 export const storedIds = (c, n = 100) => { const v = load(c), d = new Set(v.d); return v.m.filter((x) => !d.has(x.id)).slice(-n).map((x) => x.id); };
@@ -73,3 +91,7 @@ export const getNotif = () => get('notif', { all: false, mode: {} });
 export const setNotif = (v) => set('notif', v);
 export const getRound = () => get('round', { res: 360, fps: 30 });
 export const setRound = (v) => set('round', v);
+export const getFmt = () => get('fmt', { mode: 'off', on: {} });
+export const setFmt = (v) => set('fmt', v);
+export const getSpam = () => get('spam', { count: 10, delay: 1000 });
+export const setSpam = (v) => set('spam', v);
