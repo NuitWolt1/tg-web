@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Api } from 'telegram';
+import { CustomFile } from 'telegram/client/uploads';
 import { NewMessage, Raw } from 'telegram/events';
 import { getPeerId } from 'telegram/Utils';
 import { clearSaved } from './tg.js';
@@ -30,6 +31,23 @@ const ico = { width: 18, height: 18, viewBox: '0 0 24 24', fill: 'none', stroke:
 const IconChat = () => <svg {...ico}><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z" /></svg>;
 const IconUser = () => <svg {...ico}><circle cx="12" cy="8" r="4" /><path d="M4 21a8 8 0 0 1 16 0" /></svg>;
 const NOGHOST = { ids: new Set(), recs: [] };
+// id чата в том же виде, в каком его отдаёт список диалогов
+const eid = (e) => (e.className === 'User' ? String(e.id) : e.className === 'Channel' ? '-100' + e.id : '-' + e.id);
+const pid = (p) => (p?.userId != null ? String(p.userId) : p?.chatId != null ? '-' + p.chatId : p?.channelId != null ? '-100' + p.channelId : null);
+const nameOf = (e) => e.title || [e.firstName, e.lastName].filter(Boolean).join(' ') || e.username || 'Без имени';
+const kindLabel = (e) => (e.bot ? 'бот' : e.className === 'User' ? 'пользователь' : e.broadcast ? 'канал' : 'группа');
+// правила папок Telegram: явно добавленные чаты, затем типы чатов и исключения
+const inFolder = (d, f) => {
+  if ([...(f.includePeers || []), ...(f.pinnedPeers || [])].some((p) => pid(p) === d.id)) return true;
+  if ((f.excludePeers || []).some((p) => pid(p) === d.id)) return false;
+  const byType = (f.contacts && d.kind === 'user' && d.contact) || (f.nonContacts && d.kind === 'user' && !d.contact)
+    || (f.groups && d.kind === 'group') || (f.broadcasts && d.kind === 'channel') || (f.bots && d.kind === 'bot');
+  if (!byType) return false;
+  if (f.excludeMuted && d.muted) return false;
+  if (f.excludeRead && !d.unread && !d.mark) return false;
+  if (f.excludeArchived && d.archived) return false;
+  return true;
+};
 
 const notify = async (title, body, tag) => {
   try {
@@ -55,6 +73,12 @@ export default function Chat({ client, onLogout }) {
   const [pickOpen, setPickOpen] = useState(false);
   const [rec, setRec] = useState(null);
   const [toast, setToast] = useState('');
+  const [folders, setFolders] = useState([]);
+  const [folder, setFolder] = useState('all');
+  const [people, setPeople] = useState([]);
+  const [hits, setHits] = useState([]);
+  const [searching, setSearching] = useState(false);
+  const searchTok = useRef(0);
   const activeRef = useRef(null), quietRef = useRef(quiet), ntRef = useRef(nt), dialogsRef = useRef([]);
   const raw = useRef(new Map()), timers = useRef({}), endRef = useRef(null);
   activeRef.current = active; quietRef.current = quiet; ntRef.current = nt; dialogsRef.current = dialogs;
@@ -76,11 +100,16 @@ export default function Chat({ client, onLogout }) {
   const keep = (cid, m) => raw.current.set(cid + ':' + m.id, m);
 
   const loadDialogs = async () => {
-    const ds = await client.getDialogs({ limit: 60 });
-    const list = ds.map((d) => ({
-      id: String(d.id), entity: d.entity, title: d.title || 'Без названия', last: store.previewOf(d.message),
-      date: d.message?.date, unread: d.unreadCount, readMax: d.dialog?.readOutboxMaxId ?? 0, user: d.entity?.className === 'User',
-    }));
+    const ds = await client.getDialogs({ limit: 100 });
+    const list = ds.map((d) => {
+      const en = d.entity;
+      return {
+        id: String(d.id), entity: en, title: d.title || 'Без названия', last: store.previewOf(d.message),
+        date: d.message?.date, unread: d.unreadCount, readMax: d.dialog?.readOutboxMaxId ?? 0, user: en?.className === 'User',
+        username: en?.username || '', kind: en?.className === 'User' ? (en.bot ? 'bot' : 'user') : en?.broadcast ? 'channel' : 'group',
+        contact: !!en?.contact, muted: (d.dialog?.notifySettings?.muteUntil || 0) > Date.now() / 1000, archived: !!d.archived, mark: !!d.dialog?.unreadMark,
+      };
+    });
     setDialogs(list);
     return list;
   };
@@ -109,6 +138,11 @@ export default function Chat({ client, onLogout }) {
 
   useEffect(() => {
     client.getMe().then(setMe).catch(() => {});
+    client.invoke(new Api.messages.GetDialogFilters()).then((r) => {
+      const arr = Array.isArray(r) ? r : r.filters || [];
+      setFolders(arr.filter((f) => f.className === 'DialogFilter' || f.className === 'DialogFilterChatlist')
+        .map((f) => ({ id: String(f.id), title: typeof f.title === 'string' ? f.title : f.title?.text || 'Папка', f })));
+    }).catch(() => {});
     loadDialogs().then(sync);
     const onMsg = (ev) => {
       const m = ev.message, cid = String(m.chatId), p = store.plain(m);
@@ -158,6 +192,33 @@ export default function Chat({ client, onLogout }) {
   }, [msgs, ghost]);
   useEffect(() => { endRef.current?.scrollIntoView(); }, [all]);
 
+  // глубокий поиск: люди и каналы (по имени и @username) плюс сообщения по всем чатам
+  useEffect(() => {
+    const t = q.trim().replace(/^@/, '');
+    const tok = ++searchTok.current;
+    if (t.length < 2) { setPeople([]); setHits([]); setSearching(false); return; }
+    setSearching(true);
+    const h = setTimeout(async () => {
+      let pe = [], hi = [];
+      try {
+        const r = await client.invoke(new Api.contacts.Search({ q: t, limit: 25 }));
+        pe = [...(r.users || []), ...(r.chats || [])].filter((e) => !/Empty|Forbidden/.test(e.className) && (e.title || e.firstName || e.username));
+      } catch {}
+      try {
+        const r = await client.invoke(new Api.messages.SearchGlobal({ q: t, filter: new Api.InputMessagesFilterEmpty(), minDate: 0, maxDate: 0, offsetRate: 0, offsetPeer: new Api.InputPeerEmpty(), offsetId: 0, limit: 20 }));
+        const map = new Map([...(r.users || []), ...(r.chats || [])].filter((e) => e.className).map((e) => [eid(e), e]));
+        hi = (r.messages || []).filter((m) => m.message).map((m) => ({ m, e: map.get(pid(m.peerId)) })).filter((x) => x.e);
+      } catch {}
+      if (tok === searchTok.current) { setPeople(pe); setHits(hi); setSearching(false); }
+    }, 450);
+    return () => clearTimeout(h);
+  }, [q]);
+  const openEntity = (e) => {
+    const id = eid(e);
+    setActive(dialogs.find((d) => d.id === id) || { id, entity: e, title: nameOf(e), last: '', user: e.className === 'User', readMax: 0 });
+    setQ('');
+  };
+
   const toggleQuiet = () => {
     const v = !quiet; setQuietState(v); store.setQuiet(v);
     if (!v && active) client.markAsRead(active.entity).catch(() => {});
@@ -194,7 +255,8 @@ export default function Chat({ client, onLogout }) {
     try {
       const round = mode === 'round', type = blob.type.split(';')[0] || (round ? 'video/mp4' : 'audio/mp4');
       const name = round ? 'round.' + (type.includes('mp4') ? 'mp4' : 'webm') : 'voice.' + (type.includes('mp4') ? 'm4a' : 'webm');
-      const file = new File([blob], name, { type });
+      const buf = Buffer.from(await blob.arrayBuffer());
+      const file = new CustomFile(name, buf.length, '', buf);
       const attributes = round
         ? [new Api.DocumentAttributeVideo({ roundMessage: true, duration: dur, w: 384, h: 384 })]
         : [new Api.DocumentAttributeAudio({ voice: true, duration: dur })];
@@ -207,7 +269,28 @@ export default function Chat({ client, onLogout }) {
     store.clearStore(); clearSaved(); onLogout();
   };
 
-  const shown = dialogs.filter((d) => d.title.toLowerCase().includes(q.toLowerCase()));
+  const searchOn = q.trim().length >= 2;
+  const qs = q.trim().toLowerCase().replace(/^@/, '');
+  const curFolder = folders.find((f) => f.id === folder);
+  const shown = searchOn
+    ? dialogs.filter((d) => d.title.toLowerCase().includes(qs) || d.username.toLowerCase().includes(qs))
+    : dialogs.filter((d) => !curFolder || inFolder(d, curFolder.f));
+  const folderTabs = folders.map((f) => ({ ...f, unread: dialogs.filter((d) => inFolder(d, f.f)).reduce((a, d) => a + (d.unread || 0), 0) }));
+  const knownIds = new Set(dialogs.map((d) => d.id));
+  const peopleShown = people.filter((e) => !knownIds.has(eid(e)));
+  const row = (d) => (
+    <li key={d.id} className={d.id === active?.id ? 'on' : ''} onClick={() => { setActive(d); if (searchOn) setQ(''); }}>
+      <Avatar client={client} entity={d.entity} id={d.id} title={d.title} size={56} />
+      <span className="meta">
+        <b>{d.title}{delChats.has(d.id) && ' 🗑️'}{nt.mode[d.id] === 'off' && ' 🔕'}</b>
+        {typing[d.id] ? <small className="typing">печатает <Dots /></small> : <small>{d.last}</small>}
+      </span>
+      <span className="side">
+        <time>{when(d.date)}</time>
+        {d.unread > 0 && <span className="badge">{d.unread}</span>}
+      </span>
+    </li>
+  );
   const readMax = dialogs.find((d) => d.id === active?.id)?.readMax ?? 0;
   const lastOut = [...all].reverse().find((m) => m.o && !ghost.ids.has(m.id))?.id;
   const isUser = active?.entity?.className === 'User';
@@ -222,22 +305,36 @@ export default function Chat({ client, onLogout }) {
         </header>
         <div className="bar" />
         {tab === 'chats' ? (<>
-          <div className="search"><input placeholder="Найти чат" value={q} onChange={(e) => setQ(e.target.value)} /></div>
+          <div className="search"><input placeholder="Чаты, @username, сообщения" value={q} onChange={(e) => setQ(e.target.value)} /></div>
+          {!searchOn && folders.length > 0 && (
+            <div className="folders">
+              <button className={folder === 'all' ? 'on' : ''} onClick={() => setFolder('all')}>Все</button>
+              {folderTabs.map((f) => (
+                <button key={f.id} className={folder === f.id ? 'on' : ''} onClick={() => setFolder(f.id)}>{f.title}{f.unread > 0 && <i>{f.unread}</i>}</button>
+              ))}
+            </div>
+          )}
           <ul>
-            {shown.map((d) => (
-              <li key={d.id} className={d.id === active?.id ? 'on' : ''} onClick={() => setActive(d)}>
-                <Avatar client={client} entity={d.entity} id={d.id} title={d.title} size={56} />
-                <span className="meta">
-                  <b>{d.title}{delChats.has(d.id) && ' 🗑️'}{nt.mode[d.id] === 'off' && ' 🔕'}</b>
-                  {typing[d.id] ? <small className="typing">печатает <Dots /></small> : <small>{d.last}</small>}
-                </span>
-                <span className="side">
-                  <time>{when(d.date)}</time>
-                  {d.unread > 0 && <span className="badge">{d.unread}</span>}
-                </span>
+            {searchOn && shown.length > 0 && <li className="hd">Чаты</li>}
+            {shown.map(row)}
+            {searchOn && peopleShown.length > 0 && <li className="hd">Люди и каналы</li>}
+            {searchOn && peopleShown.map((e) => (
+              <li key={'p' + eid(e)} onClick={() => openEntity(e)}>
+                <Avatar client={client} entity={e} id={eid(e)} title={nameOf(e)} size={56} />
+                <span className="meta"><b>{nameOf(e)}</b><small>{kindLabel(e)}{e.username && ' @' + e.username}</small></span>
               </li>
             ))}
-            {!shown.length && <li className="empty">Чатов не найдено</li>}
+            {searchOn && hits.length > 0 && <li className="hd">Сообщения</li>}
+            {searchOn && hits.map((h) => (
+              <li key={'m' + eid(h.e) + h.m.id} onClick={() => openEntity(h.e)}>
+                <Avatar client={client} entity={h.e} id={eid(h.e)} title={nameOf(h.e)} size={56} />
+                <span className="meta"><b>{nameOf(h.e)}</b><small>{h.m.message}</small></span>
+                <span className="side"><time>{when(h.m.date)}</time></span>
+              </li>
+            ))}
+            {searchOn && searching && <li className="empty">Ищу…</li>}
+            {searchOn && !searching && !shown.length && !peopleShown.length && !hits.length && <li className="empty">Ничего не найдено</li>}
+            {!searchOn && !shown.length && <li className="empty">Чатов не найдено</li>}
           </ul>
         </>) : (() => { const st = store.deletedStats(); return (
           <div className="profile">

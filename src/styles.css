@@ -178,3 +178,12 @@ aside li { padding: 11px 12px; }
 .round.big { width: min(280px, 70vw); height: min(280px, 70vw); transform: scaleX(-1); }
 .mic { font-size: 4.5rem; filter: drop-shadow(0 0 20px var(--c1)); }
 .dot { width: 12px; height: 12px; border-radius: 50%; background: #ff4d6d; box-shadow: 0 0 14px #ff4d6d; animation: blink 1s infinite; }
+
+/* --- папки и поиск --- */
+.folders { display: flex; gap: 8px; overflow-x: auto; padding: 8px 14px 4px; scrollbar-width: none; }
+.folders::-webkit-scrollbar { display: none; }
+.folders button { flex: none; display: flex; align-items: center; gap: 6px; background: #ffffff12; color: var(--dim); box-shadow: var(--rim); border: 1px solid #ffffff1f; padding: 7px 15px; font-size: .88rem; font-weight: 600; }
+.folders button.on { background: #fff; color: var(--ink); box-shadow: 0 0 18px color-mix(in srgb, var(--c2) 55%, transparent); }
+.folders i { font-style: normal; font-size: .72rem; font-weight: 800; background: linear-gradient(120deg, var(--c1), var(--c3)); color: var(--ink); border-radius: 999px; padding: 0 6px; }
+aside li.hd { cursor: default; margin: 6px 8px 0; padding: 10px 14px 4px; color: var(--dim); font: 700 .7rem var(--display); letter-spacing: .08em; text-transform: uppercase; }
+aside li.hd:hover { background: none; }
