@@ -71,3 +71,5 @@ export const getQuiet = () => localStorage.getItem(P + 'quiet') !== '0';
 export const setQuiet = (v) => localStorage.setItem(P + 'quiet', v ? '1' : '0');
 export const getNotif = () => get('notif', { all: false, mode: {} });
 export const setNotif = (v) => set('notif', v);
+export const getRound = () => get('round', { res: 360, fps: 30 });
+export const setRound = (v) => set('round', v);

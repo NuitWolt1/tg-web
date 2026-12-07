@@ -72,6 +72,8 @@ export default function Chat({ client, onLogout }) {
   const [q, setQ] = useState('');
   const [pickOpen, setPickOpen] = useState(false);
   const [rec, setRec] = useState(null);
+  const [rs, setRs] = useState(store.getRound);
+  const fileRef = useRef(null);
   const [toast, setToast] = useState('');
   const [folders, setFolders] = useState([]);
   const [folder, setFolder] = useState('all');
@@ -250,7 +252,18 @@ export default function Chat({ client, onLogout }) {
     setPickOpen(false);
     try { push(await client.sendFile(active.entity, { file: doc })); } catch (err) { say('Не удалось отправить стикер'); }
   };
-  const sendRec = async ({ blob, mode, dur }) => {
+  const saveRs = (v) => { setRs(v); store.setRound(v); };
+  const pickFile = async (e) => {
+    const f = e.target.files?.[0]; e.target.value = '';
+    if (!f || !active) return;
+    try {
+      say('Отправляю…');
+      const buf = Buffer.from(await f.arrayBuffer());
+      push(await client.sendFile(active.entity, { file: new CustomFile(f.name || 'file', buf.length, '', buf), caption: text.trim() || undefined }));
+      setText(''); setToast('');
+    } catch (err) { say('Не удалось отправить: ' + (err.errorMessage || err.message)); }
+  };
+  const sendRec = async ({ blob, mode, dur, res }) => {
     setRec(null);
     try {
       const round = mode === 'round', type = blob.type.split(';')[0] || (round ? 'video/mp4' : 'audio/mp4');
@@ -258,7 +271,7 @@ export default function Chat({ client, onLogout }) {
       const buf = Buffer.from(await blob.arrayBuffer());
       const file = new CustomFile(name, buf.length, '', buf);
       const attributes = round
-        ? [new Api.DocumentAttributeVideo({ roundMessage: true, duration: dur, w: 384, h: 384 })]
+        ? [new Api.DocumentAttributeVideo({ roundMessage: true, duration: dur, w: res, h: res })]
         : [new Api.DocumentAttributeAudio({ voice: true, duration: dur })];
       push(await client.sendFile(active.entity, { file, voiceNote: !round, videoNote: round, attributes }));
     } catch (err) { say('Не удалось отправить: ' + (err.errorMessage || err.message)); }
@@ -351,6 +364,15 @@ export default function Chat({ client, onLogout }) {
                 <span><b>Тихое чтение</b><small>Собеседник не видит, что ты прочитал</small></span>
                 <i className={'sw' + (quiet ? ' on' : '')} />
               </button>
+              <div className="cell col">
+                <span><b>Видеосообщения</b><small>Качество и частота кадров кружка. Чем выше, тем тяжелее файл</small></span>
+                <div className="pills">
+                  {[144, 240, 360, 480, 720, 1080].map((r) => <button key={r} className={rs.res === r ? 'on' : ''} onClick={() => saveRs({ ...rs, res: r })}>{r}p</button>)}
+                </div>
+                <label className="rng"><span>Частота кадров</span><b>{rs.fps} к/с</b>
+                  <input type="range" min="1" max="60" value={rs.fps} onChange={(e) => saveRs({ ...rs, fps: +e.target.value })} />
+                </label>
+              </div>
               <div className="cell"><span><b>Архив удалённых</b><small>{st.n} сообщений, чатов: {st.c}</small></span></div>
             </div>
             <button className="danger" onClick={logout}>Выйти из аккаунта</button>
@@ -398,6 +420,8 @@ export default function Chat({ client, onLogout }) {
           {pickOpen && <Stickers client={client} onPick={sendSticker} />}
           <form className="composer" onSubmit={send}>
             <button type="button" className="ib" onClick={() => setPickOpen((p) => !p)} title="Стикеры">😊</button>
+            <button type="button" className="ib" onClick={() => fileRef.current?.click()} title="Фото и файлы">📎</button>
+            <input ref={fileRef} type="file" accept="image/*,video/*" hidden onChange={pickFile} />
             <input value={text} onChange={(e) => setText(e.target.value)} placeholder="Сообщение" />
             {text.trim() ? <button>Отправить</button> : (<>
               <button type="button" className="ib" onClick={() => setRec('voice')} title="Голосовое">🎤</button>
@@ -406,7 +430,7 @@ export default function Chat({ client, onLogout }) {
           </form>
         </>) : <div className="blank">Выбери чат, чтобы начать</div>}
       </section>
-      {rec && <Recorder mode={rec} onDone={sendRec} onCancel={() => setRec(null)} />}
+      {rec && <Recorder mode={rec} opts={rs} onDone={sendRec} onCancel={() => setRec(null)} />}
       {toast && <div className="toast">{toast}</div>}
     </div>
   );
