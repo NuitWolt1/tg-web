@@ -45,6 +45,7 @@ export const plain = (m) => ({
   s: m.sender?.firstName || '',
   en: entsOf(m),
   r: reactsOf(m.reactions),
+  rp: m.replyTo?.replyToMsgId,
   ...kindOf(m),
 });
 export const previewOf = (m) => { if (!m) return ''; const p = plain(m); return p.t || (p.k === 'sticker' ? (p.e || '') + ' Стикер' : LABEL[p.k] || ''); };
@@ -95,3 +96,5 @@ export const getFmt = () => get('fmt', { mode: 'off', on: {} });
 export const setFmt = (v) => set('fmt', v);
 export const getSpam = () => get('spam', { count: 10, delay: 1000 });
 export const setSpam = (v) => set('spam', v);
+export const getSilent = () => get('silent', false);
+export const setSilent = (v) => set('silent', v);

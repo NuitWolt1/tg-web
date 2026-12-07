@@ -28,6 +28,7 @@ const previewStyle = (st) => ({
   textDecoration: [st.includes('u') && 'underline', st.includes('s') && 'line-through'].filter(Boolean).join(' ') || undefined,
   fontFamily: st.includes('m') ? 'ui-monospace, Menlo, monospace' : undefined,
 });
+const snip = (m) => (m.t || (m.k === 'sticker' ? 'Стикер' : m.k ? 'Вложение' : '')).slice(0, 80);
 const SPAM_MAX = 500, DELAY_MIN = 100, DELAY_MAX = 60000;
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, Math.round(Number(v)) || lo));
 const REACTIONS = ['👍', '❤️', '🔥', '🎉', '😁', '😢', '👎'];
@@ -104,6 +105,10 @@ export default function Chat({ client, onLogout }) {
   const [rx, setRx] = useState(null);
   const [rxList, setRxList] = useState(REACTIONS);
   const spamRef = useRef(null);
+  const inputRef = useRef(null);
+  const [replyTo, setReplyTo] = useState(null);
+  const [editing, setEditing] = useState(null);
+  const [silent, setSilentState] = useState(store.getSilent);
   const fileRef = useRef(null);
   const [toast, setToast] = useState('');
   const [folders, setFolders] = useState([]);
@@ -202,17 +207,18 @@ export default function Chat({ client, onLogout }) {
       else if (u instanceof Api.UpdateChatUserTyping) flagTyping(String(getPeerId(new Api.PeerChat({ chatId: u.chatId }))), stop(u.action));
       else if (u instanceof Api.UpdateChannelUserTyping) flagTyping(String(getPeerId(new Api.PeerChannel({ channelId: u.channelId }))), stop(u.action));
       else if (u instanceof Api.UpdateMessageReactions) putReacts(String(getPeerId(u.peer)), u.msgId, store.reactsOf(u.reactions));
+      else if ((u instanceof Api.UpdateEditMessage || u instanceof Api.UpdateEditChannelMessage) && u.message?.className === 'Message') putEdit(String(getPeerId(u.message.peerId)), store.plain(u.message));
       else if (u instanceof Api.UpdateDeleteMessages) afterDelete(store.markDeleted(u.messages));
       else if (u instanceof Api.UpdateDeleteChannelMessages) afterDelete(store.markDeleted(u.messages, String(getPeerId(new Api.PeerChannel({ channelId: u.channelId })))));
     };
     const e1 = new NewMessage({});
-    const e2 = new Raw({ types: [Api.UpdateReadHistoryOutbox, Api.UpdateUserTyping, Api.UpdateChatUserTyping, Api.UpdateChannelUserTyping, Api.UpdateDeleteMessages, Api.UpdateDeleteChannelMessages, Api.UpdateMessageReactions] });
+    const e2 = new Raw({ types: [Api.UpdateReadHistoryOutbox, Api.UpdateUserTyping, Api.UpdateChatUserTyping, Api.UpdateChannelUserTyping, Api.UpdateDeleteMessages, Api.UpdateDeleteChannelMessages, Api.UpdateMessageReactions, Api.UpdateEditMessage, Api.UpdateEditChannelMessage] });
     client.addEventHandler(onMsg, e1); client.addEventHandler(onRaw, e2);
     return () => { client.removeEventHandler(onMsg, e1); client.removeEventHandler(onRaw, e2); };
   }, []);
 
   useEffect(() => {
-    stopSpam(); setRx(null);
+    stopSpam(); cancelCtx(); setRx(null);
     if (!active) return;
     setMsgs([]); setGhost(store.ghostsOf(active.id));
     client.getMessages(active.entity, { limit: 60 }).then((r) => {
@@ -283,7 +289,8 @@ export default function Chat({ client, onLogout }) {
     if (activeRef.current?.id === chat.id) setMsgs((c) => (c.some((x) => x.id === p.id) ? c : [...c, p]));
   };
   const entsFor = (st, len) => (st.length ? st.map((k) => new ENT[k]({ offset: 0, length: len })) : undefined);
-  const sendText = (chat, t, st) => client.sendMessage(chat.entity, { message: t, formattingEntities: entsFor(st, t.length) });
+  const sendText = (chat, t, st, replyId) => client.sendMessage(chat.entity, { message: t, formattingEntities: entsFor(st, t.length), silent: silent || undefined, replyTo: replyId });
+  const saveSilent = (v) => { setSilentState(v); store.setSilent(v); };
   const saveFmt = (v) => { setFmt(v); store.setFmt(v); };
   const saveSpam = (v) => { setSpam(v); store.setSpam(v); };
   const toggleStyle = (k) => {
@@ -329,8 +336,42 @@ export default function Chat({ client, onLogout }) {
     e.preventDefault();
     const t = text.trim();
     if (!t || !active) return;
-    setText('');
-    try { push(await sendText(active, t, stylesOf(fmt))); } catch (err) { say(err.errorMessage || err.message); setText(t); }
+    if (editing) return saveEdit(t);
+    const rt = replyTo;
+    setText(''); setReplyTo(null);
+    try { push(await sendText(active, t, stylesOf(fmt), rt?.id)); } catch (err) { say(err.errorMessage || err.message); setText(t); setReplyTo(rt); }
+  };
+  function cancelCtx() {
+    setReplyTo(null);
+    if (editing) { setEditing(null); setText(''); }
+  }
+  function putEdit(cid, p) {
+    const f = { t: p.t, en: p.en, r: p.r };
+    store.patch(cid, p.id, f);
+    if (activeRef.current?.id === cid) setMsgs((c) => c.map((x) => (x.id === p.id ? { ...x, ...f } : x)));
+  }
+  const focusInput = () => setTimeout(() => inputRef.current?.focus(), 0);
+  const startReply = (m) => { setRx(null); setEditing(null); setReplyTo({ id: m.id, t: snip(m), who: m.o ? 'Вы' : m.s || active.title }); focusInput(); };
+  const startEdit = (m) => { setRx(null); setReplyTo(null); setEditing(m); setText(m.t); focusInput(); };
+  const saveEdit = async (t) => {
+    const chat = active, m = editing;
+    try {
+      const res = await client.editMessage(chat.entity, { message: m.id, text: t, formattingEntities: entsFor(stylesOf(fmt), t.length) });
+      putEdit(chat.id, store.plain(res));
+      setEditing(null); setText('');
+    } catch (err) { say(err.errorMessage === 'MESSAGE_NOT_MODIFIED' ? 'Текст не изменился' : err.errorMessage || err.message); }
+  };
+  const copyText = async (m) => {
+    setRx(null);
+    try { await navigator.clipboard.writeText(m.t); say('Скопировано'); } catch { say('Не удалось скопировать'); }
+  };
+  const remove = async (m) => {
+    const chat = active;
+    setRx(null);
+    try {
+      await client.deleteMessages(chat.entity, [m.id], { revoke: !!m.o });
+      afterDelete(store.markDeleted([m.id], chat.id));
+    } catch (err) { say(err.errorMessage || err.message); }
   };
   const sendSticker = async (doc) => {
     setPickOpen(false);
@@ -392,6 +433,7 @@ export default function Chat({ client, onLogout }) {
   const lastOut = [...all].reverse().find((m) => m.o && !ghost.ids.has(m.id))?.id;
   const isUser = active?.entity?.className === 'User';
   const notifOn = nt.all && permOk;
+  const byId = new Map(all.map((x) => [x.id, x]));
 
   return (
     <div className={'app' + (active ? ' open' : '')}>
@@ -481,6 +523,7 @@ export default function Chat({ client, onLogout }) {
           <div className="msgs">
             {all.map((m) => {
               const gone = ghost.ids.has(m.id), read = m.o && !gone && m.id <= readMax, bare = (m.k === 'sticker' || m.k === 'round') && !gone;
+              const qt = m.rp ? byId.get(m.rp) : null;
               const tapMsg = (ev) => {
                 if (gone || ev.target.closest('a, button, audio, video, input, .pic, .spoiler:not(.open)')) return;
                 setRx((c) => (c === m.id ? null : m.id));
@@ -491,6 +534,7 @@ export default function Chat({ client, onLogout }) {
                     {gone && m.o && <span className="bin" title="Удалено">🗑️</span>}
                     <div className={'tape ' + (m.o ? 'out' : 'in') + (bare ? ' bare' : '')} onClick={tapMsg}>
                       {!m.o && !isUser && m.s && <i>{m.s}</i>}
+                      {qt && <div className="quote"><b>{qt.o ? 'Вы' : qt.s || active.title}</b><small>{snip(qt)}</small></div>}
                       <Media client={client} raw={raw.current.get(active.id + ':' + m.id)} m={{ ...m, gone }} ck={active.id} />
                       {m.t && <span><Rich t={m.t} en={m.en} /></span>}
                       {m.r && !gone && (
@@ -508,8 +552,16 @@ export default function Chat({ client, onLogout }) {
                     {gone && !m.o && <span className="bin" title="Удалено">🗑️</span>}
                   </div>
                   {rx === m.id && (
-                    <div className={'rxbar ' + (m.o ? 'out' : 'in')} ref={(el) => el?.scrollIntoView({ block: 'nearest' })}>
-                      {rxList.map((e) => <button type="button" key={e} className={(m.r || []).some((x) => x.c && x.e === e) ? 'on' : ''} onClick={() => react(m, e)}>{e}</button>)}
+                    <div className={'menu ' + (m.o ? 'out' : 'in')} ref={(el) => el?.scrollIntoView({ block: 'nearest' })}>
+                      <div className="rxbar">
+                        {rxList.map((e) => <button type="button" key={e} className={(m.r || []).some((x) => x.c && x.e === e) ? 'on' : ''} onClick={() => react(m, e)}>{e}</button>)}
+                      </div>
+                      <div className="acts">
+                        <button type="button" onClick={() => startReply(m)}>Ответить</button>
+                        {m.t && <button type="button" onClick={() => copyText(m)}>Копировать</button>}
+                        {m.o && m.t && <button type="button" onClick={() => startEdit(m)}>Изменить</button>}
+                        {(m.o || isUser) && <button type="button" className="del" onClick={() => remove(m)}>{m.o ? 'Удалить у всех' : 'Удалить у меня'}</button>}
+                      </div>
                     </div>
                   )}
                 </Fragment>
@@ -532,6 +584,12 @@ export default function Chat({ client, onLogout }) {
                 )}
               </div>
               <div className="tgroup">
+                <b>Уведомление получателю</b>
+                <div className="pills">
+                  {[[false, 'Обычное'], [true, 'Без звука']].map(([v, l]) => <button type="button" key={l} className={silent === v ? 'on' : ''} onClick={() => saveSilent(v)}>{l}</button>)}
+                </div>
+              </div>
+              <div className="tgroup">
                 <b>Спам</b>
                 <div className="two">
                   <label><span>Количество</span>
@@ -548,12 +606,18 @@ export default function Chat({ client, onLogout }) {
               </div>
             </div>
           )}
+          {(replyTo || editing) && (
+            <div className="ctx">
+              <span><b>{editing ? 'Изменение сообщения' : 'Ответ: ' + replyTo.who}</b><small>{editing ? snip(editing) : replyTo.t}</small></span>
+              <button type="button" className="ghost" onClick={cancelCtx}>Отмена</button>
+            </div>
+          )}
           <form className="composer" onSubmit={send}>
             <button type="button" className="ib" onClick={() => setPickOpen((p) => !p)} title="Стикеры">😊</button>
             <button type="button" className="ib" onClick={() => fileRef.current?.click()} title="Фото и файлы">📎</button>
             <button type="button" className={'ib' + (tools || spamState || fmt.mode !== 'off' ? ' act' : '')} onClick={() => setTools((v) => !v)} title="Форматирование и спам"><IconTools /></button>
             <input ref={fileRef} type="file" accept="image/*,video/*" hidden onChange={pickFile} />
-            <input value={text} style={previewStyle(stylesOf(fmt))} onChange={(e) => setText(e.target.value)} placeholder="Сообщение" />
+            <input ref={inputRef} value={text} style={previewStyle(stylesOf(fmt))} onChange={(e) => setText(e.target.value)} placeholder="Сообщение" />
             {text.trim() ? <button>Отправить</button> : (<>
               <button type="button" className="ib" onClick={() => setRec('voice')} title="Голосовое">🎤</button>
               <button type="button" className="ib" onClick={() => setRec('round')} title="Видеосообщение">⭕</button>
