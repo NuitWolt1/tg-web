@@ -1,21 +1,43 @@
 import { useEffect, useRef, useState } from 'react';
-import { Mic } from './Icons.jsx';
+import { Flip, Mic } from './Icons.jsx';
+import { buildLofi, lofiLabel, qualityScore } from './lofi.js';
 
 const pick = (list) => list.find((t) => window.MediaRecorder?.isTypeSupported(t));
 const fmt = (s = 0) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 
-// Запись голосового (mode="voice") или кружка (mode="round"); качество и fps берутся из opts
 export default function Recorder({ mode, opts, onDone, onCancel }) {
   const { res, fps } = opts;
   const vid = useRef(null), st = useRef({});
   const [sec, setSec] = useState(0);
   const [err, setErr] = useState('');
+  const [note, setNote] = useState('');
+  const [facing, setFacing] = useState('user');
+  const [canFlip, setCanFlip] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [sound, setSound] = useState('');
 
-  const stopAll = () => { const s = st.current; clearInterval(s.timer); cancelAnimationFrame(s.raf); s.media?.getTracks().forEach((t) => t.stop()); };
+  const stopAll = () => { const s = st.current; clearInterval(s.timer); cancelAnimationFrame(s.raf); s.media?.getTracks().forEach((t) => t.stop()); s.cam?.getTracks().forEach((t) => t.stop()); s.ctx?.close().catch(() => {}); };
   const finish = (send) => {
     const s = st.current, dur = Math.max(1, Math.round((Date.now() - s.t0) / 1000));
     const end = () => { stopAll(); if (send && s.chunks.length) onDone({ blob: new Blob(s.chunks, { type: s.rec.mimeType }), mode, dur, res }); else onCancel(); };
     if (s.rec && s.rec.state !== 'inactive') { s.rec.onstop = end; s.rec.stop(); } else end();
+  };
+
+  const openCam = (face) => navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: face }, width: { ideal: res }, height: { ideal: res }, frameRate: { ideal: fps } } });
+  const flip = async () => {
+    const s = st.current;
+    if (s.busy) return;
+    s.busy = true; setBusy(true); setNote('');
+    const prev = s.facing, next = prev === 'environment' ? 'user' : 'environment';
+    s.cam?.getTracks().forEach((t) => t.stop());
+    let cam = null, face = next;
+    try { cam = await openCam(next); } catch { try { cam = await openCam(prev); face = prev; } catch { cam = null; } }
+    if (cam) {
+      s.cam = cam; s.facing = cam.getVideoTracks()[0]?.getSettings().facingMode || face; setFacing(s.facing);
+      vid.current.srcObject = cam; await vid.current.play().catch(() => {});
+      if (face === prev) setNote('Не удалось переключить камеру');
+    } else setNote('Камера недоступна');
+    s.busy = false; setBusy(false);
   };
 
   useEffect(() => {
@@ -27,11 +49,21 @@ export default function Recorder({ mode, opts, onDone, onCancel }) {
           : { audio: true });
         s.media = media; let src = media;
         if (mode === 'round') {
-          const v = vid.current; v.srcObject = media; await v.play();
+          s.cam = new MediaStream(media.getVideoTracks());
+          s.facing = media.getVideoTracks()[0]?.getSettings().facingMode || 'user'; setFacing(s.facing);
+          navigator.mediaDevices.enumerateDevices().then((d) => setCanFlip(d.filter((x) => x.kind === 'videoinput').length > 1)).catch(() => {});
+          const v = vid.current; v.srcObject = s.cam; await v.play();
+          let audio = media.getAudioTracks();
+          const q = qualityScore(res);
+          if (opts.lofi !== false && q < 0.99) {
+            const lf = await buildLofi(new MediaStream(audio), q).catch(() => null);
+            if (lf) { s.ctx = lf.ctx; audio = [lf.track]; }
+            setSound(lf ? 'Звук: ' + lofiLabel(q) : 'Звук: обработка недоступна на этом устройстве');
+          }
           const cv = document.createElement('canvas'); cv.width = cv.height = res;
           const g = cv.getContext('2d');
           const draw = () => { const m = Math.min(v.videoWidth, v.videoHeight); if (m) g.drawImage(v, (v.videoWidth - m) / 2, (v.videoHeight - m) / 2, m, m, 0, 0, res, res); s.raf = requestAnimationFrame(draw); };
-          draw(); src = cv.captureStream(fps); media.getAudioTracks().forEach((t) => src.addTrack(t));
+          draw(); src = cv.captureStream(fps); audio.forEach((t) => src.addTrack(t));
         }
         const type = mode === 'round' ? pick(['video/mp4', 'video/webm;codecs=vp8,opus', 'video/webm']) : pick(['audio/mp4', 'audio/webm;codecs=opus', 'audio/webm']);
         const bits = Math.max(2e5, Math.min(8e6, res * res * fps * 0.06));
@@ -46,11 +78,13 @@ export default function Recorder({ mode, opts, onDone, onCancel }) {
 
   return (
     <div className="rec"><div className="recbox">
-      {mode === 'round' ? <video ref={vid} className="round big" muted playsInline /> : <div className="mic"><Mic width={44} height={44} /></div>}
+      {mode === 'round' ? <video ref={vid} className={'round big' + (facing === 'user' ? ' mirror' : '')} muted playsInline /> : <div className="mic"><Mic width={44} height={44} /></div>}
       <p>{err || <><span className="dot" /> {fmt(sec)}</>}</p>
-      {mode === 'round' && !err && <small className="hint">{res}p, {fps} к/с</small>}
+      {mode === 'round' && !err && <small className="hint">{note || res + 'p, ' + fps + ' к/с, ' + (facing === 'environment' ? 'задняя камера' : 'фронтальная камера')}</small>}
+      {mode === 'round' && !err && sound && <small className="hint">{sound}</small>}
       <div className="recbtn">
         <button type="button" className="ghost" onClick={() => finish(false)}>Отмена</button>
+        {mode === 'round' && canFlip && !err && <button type="button" className="ib" onClick={flip} disabled={busy} aria-label="Переключить камеру" title="Переключить камеру"><Flip /></button>}
         {!err && <button type="button" onClick={() => finish(true)}>Отправить</button>}
       </div>
     </div></div>

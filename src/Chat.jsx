@@ -524,6 +524,10 @@ export default function Chat({ client, onLogout }) {
                   <input type="range" min="1" max="60" value={rs.fps} onChange={(e) => saveRs({ ...rs, fps: +e.target.value })} />
                 </label>
               </div>
+              <button className="cell" onClick={() => saveRs({ ...rs, lofi: rs.lofi === false })}>
+                <span><b>Звук кружка как на кнопочном телефоне</b><small>Чем ниже качество кружка, тем хуже звук. На 1080p звук без обработки</small></span>
+                <i className={'sw' + (rs.lofi !== false ? ' on' : '')} />
+              </button>
               <div className="cell"><span><b>Архив удалённых</b><small>{st.n} сообщений, чатов: {st.c}</small></span></div>
             </div>
             <button className="danger" onClick={logout}>Выйти из аккаунта</button>

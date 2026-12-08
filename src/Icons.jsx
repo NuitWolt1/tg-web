@@ -24,3 +24,4 @@ export const Stop = make(<rect x="6" y="6" width="12" height="12" rx="2" />);
 export const Minus = make(<path d="M5 12h14" />);
 export const Plus = make(<path d="M12 5v14M5 12h14" />);
 export const Check = make(<path d="M5 12.5 10 17.5 19 7" />);
+export const Flip = make(<><path d="M20 11a8 8 0 0 0-14.5-4.4L4 8" /><path d="M4 4v4h4" /><path d="M4 13a8 8 0 0 0 14.5 4.4L20 16" /><path d="M20 20v-4h-4" /></>);
