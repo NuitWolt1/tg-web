@@ -10,6 +10,8 @@ import Media from './Media.jsx';
 import Recorder from './Recorder.jsx';
 import Stickers from './Stickers.jsx';
 import Rich from './Rich.jsx';
+import Tools, { DELAY_MAX, DELAY_MIN, MASS_DELAY, MASS_MAX, SPAM_MAX, clamp, previewStyle, stylesOf } from './Tools.jsx';
+import * as Ic from './Icons.jsx';
 
 const timeOf = (s) => new Date(s * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 const when = (d) => {
@@ -19,18 +21,7 @@ const when = (d) => {
 };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const ENT = { b: Api.MessageEntityBold, i: Api.MessageEntityItalic, u: Api.MessageEntityUnderline, s: Api.MessageEntityStrike, m: Api.MessageEntityCode, sp: Api.MessageEntitySpoiler };
-const FMT_MODES = [['off', 'Без стиля'], ['manual', 'Любые стили'], ['bold', 'Только жирным'], ['italic', 'Только курсивом']];
-const STYLES = [['b', 'Жирный', 'f-b'], ['i', 'Курсив', 'f-i'], ['u', 'Подчёркнутый', 'f-u'], ['s', 'Зачёркнутый', 'f-s'], ['m', 'Моно', 'f-m'], ['sp', 'Скрытый', '']];
-const stylesOf = (f) => (f.mode === 'bold' ? ['b'] : f.mode === 'italic' ? ['i'] : f.mode === 'manual' ? STYLES.map((x) => x[0]).filter((k) => f.on[k]) : []);
-const previewStyle = (st) => ({
-  fontWeight: st.includes('b') ? 700 : undefined,
-  fontStyle: st.includes('i') ? 'italic' : undefined,
-  textDecoration: [st.includes('u') && 'underline', st.includes('s') && 'line-through'].filter(Boolean).join(' ') || undefined,
-  fontFamily: st.includes('m') ? 'ui-monospace, Menlo, monospace' : undefined,
-});
 const snip = (m) => (m.t || (m.k === 'sticker' ? 'Стикер' : m.k ? 'Вложение' : '')).slice(0, 80);
-const SPAM_MAX = 500, DELAY_MIN = 100, DELAY_MAX = 60000;
-const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, Math.round(Number(v)) || lo));
 const REACTIONS = ['👍', '❤️', '🔥', '🎉', '😁', '😢', '👎'];
 const nextReacts = (r = [], e, drop) => {
   const list = r.map((x) => (x.c ? { ...x, c: false, n: x.n - 1 } : x)).filter((x) => x.n > 0);
@@ -51,10 +42,6 @@ const Logo = () => (
     <path d="M14.5 25.5 33.5 17l-5.5 15.5-4.5-5.5z" fill="url(#lg)" />
   </svg>
 );
-const ico = { width: 18, height: 18, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 2, strokeLinecap: 'round', strokeLinejoin: 'round' };
-const IconChat = () => <svg {...ico}><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z" /></svg>;
-const IconTools = () => <svg {...ico}><path d="M4 6h8M18 6h2M4 12h2M12 12h8M4 18h10M20 18h0" /><circle cx="15" cy="6" r="2.4" /><circle cx="9" cy="12" r="2.4" /><circle cx="17" cy="18" r="2.4" /></svg>;
-const IconUser = () => <svg {...ico}><circle cx="12" cy="8" r="4" /><path d="M4 21a8 8 0 0 1 16 0" /></svg>;
 const NOGHOST = { ids: new Set(), recs: [] };
 // id чата в том же виде, в каком его отдаёт список диалогов
 const eid = (e) => (e.className === 'User' ? String(e.id) : e.className === 'Channel' ? '-100' + e.id : '-' + e.id);
@@ -106,6 +93,10 @@ export default function Chat({ client, onLogout }) {
   const [rxList, setRxList] = useState(REACTIONS);
   const spamRef = useRef(null);
   const inputRef = useRef(null);
+  const [toolsTab, setToolsTab] = useState('msg');
+  const [mass, setMass] = useState(store.getMass);
+  const [massState, setMassState] = useState(null);
+  const massRef = useRef(null);
   const [replyTo, setReplyTo] = useState(null);
   const [editing, setEditing] = useState(null);
   const [silent, setSilentState] = useState(store.getSilent);
@@ -218,7 +209,7 @@ export default function Chat({ client, onLogout }) {
   }, []);
 
   useEffect(() => {
-    stopSpam(); cancelCtx(); setRx(null);
+    stopSpam(); stopMass(); cancelCtx(); setRx(null);
     if (!active) return;
     setMsgs([]); setGhost(store.ghostsOf(active.id));
     client.getMessages(active.entity, { limit: 60 }).then((r) => {
@@ -320,6 +311,40 @@ export default function Chat({ client, onLogout }) {
     }
     if (spamRef.current === job) { spamRef.current = null; setSpamState(null); }
   };
+  const saveMass = (v) => { setMass(v); store.setMass(v); };
+  function stopMass() {
+    if (massRef.current) massRef.current.stop = true;
+    massRef.current = null; setMassState(null);
+  }
+  const runMass = async () => {
+    if (!active) return;
+    const chat = active, job = { stop: false };
+    const n = clamp(mass.count, 1, MASS_MAX), e = rxList.includes(mass.emoji) ? mass.emoji : rxList[0];
+    saveMass({ count: n, emoji: e });
+    massRef.current = job; setMassState({ done: 0, total: n });
+    let list;
+    try { list = (await client.getMessages(chat.entity, { limit: n })).filter((m) => m.className === 'Message'); } catch (err) { say(floodText(err)); if (massRef.current === job) stopMass(); return; }
+    let done = 0, put = 0, failed = false;
+    if (!job.stop) setMassState({ done, total: list.length });
+    for (const m of list) {
+      if (job.stop) break;
+      const r = store.reactsOf(m.reactions);
+      if (!(r || []).some((x) => x.c && x.e === e)) {
+        try {
+          await client.invoke(new Api.messages.SendReaction({ peer: chat.entity, msgId: m.id, reaction: [new Api.ReactionEmoji({ emoticon: e })] }));
+          putReacts(chat.id, m.id, nextReacts(r, e, false));
+          put += 1;
+        } catch (err) { failed = true; say(err.errorMessage === 'REACTION_INVALID' ? 'Эта реакция недоступна в этом чате' : floodText(err)); break; }
+        await sleep(MASS_DELAY);
+      }
+      done += 1;
+      if (!job.stop) setMassState({ done, total: list.length });
+    }
+    if (massRef.current === job) {
+      massRef.current = null; setMassState(null);
+      if (!failed) say('Реакция поставлена на ' + put + ', пропущено ' + (list.length - put));
+    }
+  };
   function putReacts(cid, id, r) {
     store.patch(cid, id, { r });
     if (activeRef.current?.id === cid) setMsgs((c) => c.map((x) => (x.id === id ? { ...x, r } : x)));
@@ -420,7 +445,7 @@ export default function Chat({ client, onLogout }) {
     <li key={d.id} className={d.id === active?.id ? 'on' : ''} onClick={() => { setActive(d); if (searchOn) setQ(''); }}>
       <Avatar client={client} entity={d.entity} id={d.id} title={d.title} size={56} />
       <span className="meta">
-        <b>{d.title}{delChats.has(d.id) && ' 🗑️'}{nt.mode[d.id] === 'off' && ' 🔕'}</b>
+        <b>{d.title}{delChats.has(d.id) && <Ic.Trash className="mini" aria-label="Есть удалённые сообщения" />}{nt.mode[d.id] === 'off' && <Ic.BellOff className="mini" aria-label="Уведомления выключены" />}</b>
         {typing[d.id] ? <small className="typing">печатает <Dots /></small> : <small>{d.last}</small>}
       </span>
       <span className="side">
@@ -504,34 +529,34 @@ export default function Chat({ client, onLogout }) {
             <button className="danger" onClick={logout}>Выйти из аккаунта</button>
           </div>); })()}
         <nav className="tabs">
-          <button className={tab === 'chats' ? 'on' : ''} onClick={() => setTab('chats')}><IconChat />Чаты</button>
-          <button className={tab === 'profile' ? 'on' : ''} onClick={() => setTab('profile')}><IconUser />Профиль</button>
+          <button className={tab === 'chats' ? 'on' : ''} onClick={() => setTab('chats')}><Ic.Chat />Чаты</button>
+          <button className={tab === 'profile' ? 'on' : ''} onClick={() => setTab('profile')}><Ic.User />Профиль</button>
         </nav>
       </aside>
       <section className="desk">
         {active ? (<>
           <header>
-            <button className="ghost back" onClick={() => setActive(null)}>Назад</button>
+            <button type="button" className="ib back" aria-label="Назад" onClick={() => setActive(null)}><Ic.Back /></button>
             <Avatar client={client} entity={active.entity} id={active.id} title={active.title} size={40} />
             <span className="meta">
               <b className="title">{active.title}</b>
               {typing[active.id] && <small className="typing">печатает <Dots /></small>}
             </span>
-            <button className="chip bell" onClick={toggleChat} title="Уведомления этого чата">{chatOn ? '🔔' : '🔕'}</button>
-            <button className={'chip' + (quiet ? ' on' : '')} onClick={toggleQuiet}>{quiet ? '🤫 Тихо' : '👁 Видно'}</button>
+            <button type="button" className={'ib' + (chatOn ? ' act' : '')} onClick={toggleChat} aria-label="Уведомления этого чата" title={chatOn ? 'Уведомления чата включены' : 'Уведомления чата выключены'}>{chatOn ? <Ic.Bell /> : <Ic.BellOff />}</button>
+            <button type="button" className={'ib' + (quiet ? ' act' : '')} onClick={toggleQuiet} aria-label="Тихое чтение" title={quiet ? 'Тихое чтение: собеседник не видит, что вы прочитали' : 'Собеседник видит, что вы прочитали'}>{quiet ? <Ic.EyeOff /> : <Ic.Eye />}</button>
           </header>
           <div className="msgs">
             {all.map((m) => {
               const gone = ghost.ids.has(m.id), read = m.o && !gone && m.id <= readMax, bare = (m.k === 'sticker' || m.k === 'round') && !gone;
               const qt = m.rp ? byId.get(m.rp) : null;
               const tapMsg = (ev) => {
-                if (gone || ev.target.closest('a, button, audio, video, input, .pic, .spoiler:not(.open)')) return;
+                if (gone || ev.target.closest('a, button, audio, video, input, .pic, .lb, .spoiler:not(.open)')) return;
                 setRx((c) => (c === m.id ? null : m.id));
               };
               return (
                 <Fragment key={m.id}>
                   <div className={'row ' + (m.o ? 'out' : 'in') + (gone ? ' gone' : '')}>
-                    {gone && m.o && <span className="bin" title="Удалено">🗑️</span>}
+                    {gone && m.o && <span className="bin" title="Удалено"><Ic.Trash /></span>}
                     <div className={'tape ' + (m.o ? 'out' : 'in') + (bare ? ' bare' : '')} onClick={tapMsg}>
                       {!m.o && !isUser && m.s && <i>{m.s}</i>}
                       {qt && <div className="quote"><b>{qt.o ? 'Вы' : qt.s || active.title}</b><small>{snip(qt)}</small></div>}
@@ -549,7 +574,7 @@ export default function Chat({ client, onLogout }) {
                         {m.o && !gone && <span className={'tick' + (read ? ' read' : '')}>{read ? '✓✓' : '✓'}</span>}
                       </footer>
                     </div>
-                    {gone && !m.o && <span className="bin" title="Удалено">🗑️</span>}
+                    {gone && !m.o && <span className="bin" title="Удалено"><Ic.Trash /></span>}
                   </div>
                   {rx === m.id && (
                     <div className={'menu ' + (m.o ? 'out' : 'in')} ref={(el) => el?.scrollIntoView({ block: 'nearest' })}>
@@ -557,10 +582,10 @@ export default function Chat({ client, onLogout }) {
                         {rxList.map((e) => <button type="button" key={e} className={(m.r || []).some((x) => x.c && x.e === e) ? 'on' : ''} onClick={() => react(m, e)}>{e}</button>)}
                       </div>
                       <div className="acts">
-                        <button type="button" onClick={() => startReply(m)}>Ответить</button>
-                        {m.t && <button type="button" onClick={() => copyText(m)}>Копировать</button>}
-                        {m.o && m.t && <button type="button" onClick={() => startEdit(m)}>Изменить</button>}
-                        {(m.o || isUser) && <button type="button" className="del" onClick={() => remove(m)}>{m.o ? 'Удалить у всех' : 'Удалить у меня'}</button>}
+                        <button type="button" onClick={() => startReply(m)}><Ic.Reply />Ответить</button>
+                        {m.t && <button type="button" onClick={() => copyText(m)}><Ic.Copy />Копировать</button>}
+                        {m.o && m.t && <button type="button" onClick={() => startEdit(m)}><Ic.Edit />Изменить</button>}
+                        {(m.o || isUser) && <button type="button" className="del" onClick={() => remove(m)}><Ic.Trash />{m.o ? 'Удалить у всех' : 'Удалить у меня'}</button>}
                       </div>
                     </div>
                   )}
@@ -571,56 +596,27 @@ export default function Chat({ client, onLogout }) {
           </div>
           {pickOpen && <Stickers client={client} onPick={sendSticker} />}
           {tools && (
-            <div className="tools">
-              <div className="tgroup">
-                <b>Форматирование</b>
-                <div className="pills">
-                  {FMT_MODES.map(([k, l]) => <button type="button" key={k} className={fmt.mode === k ? 'on' : ''} onClick={() => saveFmt({ ...fmt, mode: k })}>{l}</button>)}
-                </div>
-                {fmt.mode === 'manual' && (
-                  <div className="pills">
-                    {STYLES.map(([k, l, c]) => <button type="button" key={k} className={c + (fmt.on[k] ? ' on' : '')} onClick={() => toggleStyle(k)}>{l}</button>)}
-                  </div>
-                )}
-              </div>
-              <div className="tgroup">
-                <b>Уведомление получателю</b>
-                <div className="pills">
-                  {[[false, 'Обычное'], [true, 'Без звука']].map(([v, l]) => <button type="button" key={l} className={silent === v ? 'on' : ''} onClick={() => saveSilent(v)}>{l}</button>)}
-                </div>
-              </div>
-              <div className="tgroup">
-                <b>Спам</b>
-                <div className="two">
-                  <label><span>Количество</span>
-                    <input type="number" inputMode="numeric" min="1" max={SPAM_MAX} value={spam.count} disabled={!!spamState} onChange={(e) => saveSpam({ ...spam, count: e.target.value })} />
-                  </label>
-                  <label><span>Задержка, мс</span>
-                    <input type="number" inputMode="numeric" min={DELAY_MIN} max={DELAY_MAX} step="100" value={spam.delay} disabled={!!spamState} onChange={(e) => saveSpam({ ...spam, delay: e.target.value })} />
-                  </label>
-                </div>
-                {spamState
-                  ? <button type="button" className="danger" onClick={stopSpam}>Остановить: отправлено {spamState.done} из {spamState.total}</button>
-                  : <button type="button" onClick={runSpam}>Запустить</button>}
-                <small>Текст берётся из поля ввода. Количество от 1 до {SPAM_MAX}, задержка от {DELAY_MIN} мс. При ограничении Telegram отправка остановится</small>
-              </div>
-            </div>
+            <Tools tab={toolsTab} setTab={setToolsTab} onClose={() => setTools(false)} fmt={fmt} saveFmt={saveFmt} toggleStyle={toggleStyle}
+              silent={silent} saveSilent={saveSilent} spam={spam} saveSpam={saveSpam} spamState={spamState} runSpam={runSpam} stopSpam={stopSpam}
+              mass={mass} saveMass={saveMass} massState={massState} runMass={runMass} stopMass={stopMass} rxList={rxList} />
           )}
           {(replyTo || editing) && (
             <div className="ctx">
               <span><b>{editing ? 'Изменение сообщения' : 'Ответ: ' + replyTo.who}</b><small>{editing ? snip(editing) : replyTo.t}</small></span>
-              <button type="button" className="ghost" onClick={cancelCtx}>Отмена</button>
+              <button type="button" className="ib sm" aria-label="Отменить" onClick={cancelCtx}><Ic.Close /></button>
             </div>
           )}
           <form className="composer" onSubmit={send}>
-            <button type="button" className="ib" onClick={() => setPickOpen((p) => !p)} title="Стикеры">😊</button>
-            <button type="button" className="ib" onClick={() => fileRef.current?.click()} title="Фото и файлы">📎</button>
-            <button type="button" className={'ib' + (tools || spamState || fmt.mode !== 'off' ? ' act' : '')} onClick={() => setTools((v) => !v)} title="Форматирование и спам"><IconTools /></button>
+            <button type="button" className={'ib' + (pickOpen ? ' act' : '')} onClick={() => { setPickOpen((p) => !p); setTools(false); }} aria-label="Стикеры" title="Стикеры"><Ic.Smile /></button>
+            <button type="button" className="ib" onClick={() => fileRef.current?.click()} aria-label="Фото и файлы" title="Фото и файлы"><Ic.Clip /></button>
+            <button type="button" className={'ib' + (tools ? ' act' : '')} onClick={() => { setTools((v) => !v); setPickOpen(false); }} aria-label="Инструменты: форматирование, спам, реакции" title="Форматирование, спам, реакции">
+              <Ic.Sliders />{(spamState || massState) && <i className="live" />}
+            </button>
             <input ref={fileRef} type="file" accept="image/*,video/*" hidden onChange={pickFile} />
-            <input ref={inputRef} value={text} style={previewStyle(stylesOf(fmt))} onChange={(e) => setText(e.target.value)} placeholder="Сообщение" />
-            {text.trim() ? <button>Отправить</button> : (<>
-              <button type="button" className="ib" onClick={() => setRec('voice')} title="Голосовое">🎤</button>
-              <button type="button" className="ib" onClick={() => setRec('round')} title="Видеосообщение">⭕</button>
+            <input ref={inputRef} className="msg" value={text} style={previewStyle(stylesOf(fmt))} onChange={(e) => setText(e.target.value)} placeholder={editing ? 'Новый текст' : 'Сообщение'} />
+            {text.trim() ? <button className="ib send" aria-label={editing ? 'Сохранить' : 'Отправить'} title={editing ? 'Сохранить' : 'Отправить'}>{editing ? <Ic.Check /> : <Ic.Send />}</button> : (<>
+              <button type="button" className="ib" onClick={() => setRec('voice')} aria-label="Голосовое" title="Голосовое"><Ic.Mic /></button>
+              <button type="button" className="ib" onClick={() => setRec('round')} aria-label="Видеосообщение" title="Видеосообщение"><Ic.Round /></button>
             </>)}
           </form>
         </>) : <div className="blank">Выбери чат, чтобы начать</div>}

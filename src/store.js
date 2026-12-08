@@ -7,7 +7,7 @@ const load = (c) => get('c:' + c, { m: [], d: [] });
 const known = () => get('chats', []);
 const save = (c, v) => { set('c:' + c, v); const k = known(); if (!k.includes(c)) set('chats', [...k, c]); };
 
-export const LABEL = { photo: '📷 Фото', voice: '🎤 Голосовое', round: '📹 Видеосообщение', video: '🎬 Видео', audio: '🎵 Аудио', file: '📎 Файл', sticker: 'Стикер', other: '📎 Вложение' };
+export const LABEL = { photo: 'Фото', voice: 'Голосовое', round: 'Видеосообщение', video: 'Видео', audio: 'Аудио', file: 'Файл', sticker: 'Стикер', other: 'Вложение' };
 
 export function kindOf(m) {
   const md = m.media;
@@ -98,3 +98,5 @@ export const getSpam = () => get('spam', { count: 10, delay: 1000 });
 export const setSpam = (v) => set('spam', v);
 export const getSilent = () => get('silent', false);
 export const setSilent = (v) => set('silent', v);
+export const getMass = () => get('mass', { count: 10, emoji: '👍' });
+export const setMass = (v) => set('mass', v);

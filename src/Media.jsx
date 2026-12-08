@@ -1,6 +1,8 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { limited } from './Avatar.jsx';
 import { LABEL } from './store.js';
+import { Clip, Close, Mic, Play } from './Icons.jsx';
 
 const cache = new Map();
 const fmt = (s = 0) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
@@ -61,8 +63,41 @@ function OggVoice({ url, dur }) {
     })();
     return () => { live = false; };
   }, [url]);
-  if (bad) return <a href={url} download="voice.ogg">🎤 Не удалось воспроизвести, скачать</a>;
-  return src ? <span className="aud"><audio controls preload="auto" src={src} /></span> : <span className="lost">🎤 Готовлю {fmt(dur)}…</span>;
+  if (bad) return <a className="fl" href={url} download="voice.ogg"><Mic />Не удалось воспроизвести, скачать</a>;
+  return src ? <span className="aud"><audio controls preload="auto" src={src} /></span> : <span className="lost">Готовлю {fmt(dur)}…</span>;
+}
+
+function Lightbox({ onClose, children }) {
+  useEffect(() => {
+    const h = (e) => { if (e.key === 'Escape') onClose(); };
+    window.addEventListener('keydown', h);
+    return () => window.removeEventListener('keydown', h);
+  }, [onClose]);
+  return createPortal(
+    <div className="lb" onClick={onClose}>
+      {children}
+      <button type="button" className="ib lb-x" aria-label="Закрыть" onClick={onClose}><Close /></button>
+    </div>,
+    document.body,
+  );
+}
+
+function RoundPlayer({ src }) {
+  const ref = useRef(null);
+  const [paused, setPaused] = useState(false);
+  const [pos, setPos] = useState(0);
+  const toggle = () => { const v = ref.current; if (v.paused) v.play(); else v.pause(); };
+  const seek = (e) => { const v = ref.current; v.currentTime = (e.target.value / 1000) * (v.duration || 0); };
+  return (
+    <div className="rplayer" onClick={(e) => e.stopPropagation()}>
+      <div className="rwrap">
+        <video ref={ref} className="round huge" src={src} autoPlay playsInline onClick={toggle} onPlay={() => setPaused(false)} onPause={() => setPaused(true)}
+          onTimeUpdate={(e) => setPos(e.currentTarget.currentTime / (e.currentTarget.duration || 1))} />
+        {paused && <span className="rplay big"><Play /></span>}
+      </div>
+      <input type="range" min="0" max="1000" value={Math.round(pos * 1000)} onChange={seek} aria-label="Перемотка" />
+    </div>
+  );
 }
 
 export default function Media({ client, raw, m, ck }) {
@@ -73,19 +108,25 @@ export default function Media({ client, raw, m, ck }) {
   const { u, failed, retry } = useMedia(client, !m.gone && (auto || go) ? raw : null, `${ck}:${m.id}`, m.mime || 'application/octet-stream');
 
   if (!m.k) return null;
-  if (tgs) return <span className="emo">{m.e || '🙂'}</span>;
-  if (m.gone || !raw) return <span className="lost">[{(LABEL[m.k] || 'Вложение').replace(/^\S+\s/, '')}{m.gone ? ' удалено' : ''}]</span>;
+  if (tgs) return m.e ? <span className="emo">{m.e}</span> : <span className="lost">Стикер</span>;
+  if (m.gone || !raw) return <span className="lost">[{LABEL[m.k] || 'Вложение'}{m.gone ? ' удалено' : ''}]</span>;
   if (!auto && !go) return <button type="button" className="load" onClick={() => setGo(true)}>{LABEL[m.k]}: загрузить</button>;
   if (failed) return <button type="button" className="load" onClick={retry}>{LABEL[m.k]}: не загрузилось, повторить</button>;
   if (!u) return <span className="lost">{LABEL[m.k]}…</span>;
   if (m.k === 'photo') return (<>
     <img className="pic" src={u} alt="" onClick={() => setBig(true)} />
-    {big && <div className="lb" onClick={() => setBig(false)}><img src={u} alt="" /></div>}
+    {big && <Lightbox onClose={() => setBig(false)}><img src={u} alt="" /></Lightbox>}
   </>);
   if (m.k === 'sticker') return m.mime === 'video/webm' ? <video className="stk" src={u} autoPlay loop muted playsInline /> : <img className="stk" src={u} alt={m.e} />;
   if (m.k === 'voice' || m.k === 'audio') return /ogg|opus/.test(m.mime || '') ? <OggVoice url={u} dur={m.dur} /> : <span className="aud"><audio controls preload="metadata" src={u} /></span>;
-  if (m.k === 'round') return <video className="round" src={u} controls playsInline />;
+  if (m.k === 'round') return (<>
+    <button type="button" className="rbtn" aria-label="Развернуть видеосообщение" onClick={() => setBig(true)}>
+      <video className="round" src={u} muted playsInline preload="metadata" onLoadedMetadata={(e) => { e.currentTarget.currentTime = 0.1; }} />
+      <span className="rplay"><Play /></span>
+    </button>
+    {big && <Lightbox onClose={() => setBig(false)}><RoundPlayer src={u} /></Lightbox>}
+  </>);
   if (m.k === 'video') return <video className="pic" src={u} controls playsInline />;
-  if (m.k === 'file') return <a href={u} download={m.name}>📎 {m.name}</a>;
+  if (m.k === 'file') return <a className="fl" href={u} download={m.name}><Clip />{m.name}</a>;
   return null;
 }

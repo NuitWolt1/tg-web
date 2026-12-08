@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { Mic } from './Icons.jsx';
 
 const pick = (list) => list.find((t) => window.MediaRecorder?.isTypeSupported(t));
 const fmt = (s = 0) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
@@ -45,7 +46,7 @@ export default function Recorder({ mode, opts, onDone, onCancel }) {
 
   return (
     <div className="rec"><div className="recbox">
-      {mode === 'round' ? <video ref={vid} className="round big" muted playsInline /> : <div className="mic">🎤</div>}
+      {mode === 'round' ? <video ref={vid} className="round big" muted playsInline /> : <div className="mic"><Mic width={44} height={44} /></div>}
       <p>{err || <><span className="dot" /> {fmt(sec)}</>}</p>
       {mode === 'round' && !err && <small className="hint">{res}p, {fps} к/с</small>}
       <div className="recbtn">

@@ -1,0 +1,26 @@
+const base = { width: 20, height: 20, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 2, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true };
+const make = (children) => (props) => <svg {...base} {...props}>{children}</svg>;
+
+export const Chat = make(<path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z" />);
+export const User = make(<><circle cx="12" cy="8" r="4" /><path d="M4 21a8 8 0 0 1 16 0" /></>);
+export const Sliders = make(<><path d="M4 6h8M18 6h2M4 12h2M12 12h8M4 18h10M20 18h0" /><circle cx="15" cy="6" r="2.4" /><circle cx="9" cy="12" r="2.4" /><circle cx="17" cy="18" r="2.4" /></>);
+export const Smile = make(<><circle cx="12" cy="12" r="9" /><path d="M8.5 14.2a4.2 4.2 0 0 0 7 0M9 9.5h.01M15 9.5h.01" /></>);
+export const Clip = make(<path d="M20.5 11.5 12 20a5.5 5.5 0 0 1-7.8-7.8l9-9a3.7 3.7 0 0 1 5.2 5.2l-9 9a1.8 1.8 0 0 1-2.6-2.6L14.6 7" />);
+export const Mic = make(<><rect x="9" y="3" width="6" height="11" rx="3" /><path d="M5 11a7 7 0 0 0 14 0M12 18v3" /></>);
+export const Round = make(<><circle cx="12" cy="12" r="9" /><circle cx="12" cy="12" r="3.2" /></>);
+export const Bell = make(<><path d="M6 16v-5a6 6 0 0 1 12 0v5l1.5 2h-15z" /><path d="M10 21h4" /></>);
+export const BellOff = make(<><path d="M6 16v-5a6 6 0 0 1 9.5-4.8M18 11v5l1.5 2H8" /><path d="M10 21h4M4 4l16 16" /></>);
+export const Eye = make(<><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z" /><circle cx="12" cy="12" r="3" /></>);
+export const EyeOff = make(<><path d="M3 3l18 18" /><path d="M10.6 6.1A10 10 0 0 1 12 6c6.4 0 10 6 10 6a17 17 0 0 1-3.2 3.9M6.6 7.6A17 17 0 0 0 2 12s3.6 6 10 6a9.7 9.7 0 0 0 4-.9" /><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2" /></>);
+export const Trash = make(<path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3" />);
+export const Send = make(<path d="M21 3 10 14M21 3l-7 18-4-7-7-4z" />);
+export const Back = make(<path d="M15 5l-7 7 7 7" />);
+export const Close = make(<path d="M6 6l12 12M18 6 6 18" />);
+export const Reply = make(<><path d="M9 7 4 12l5 5" /><path d="M4 12h9a7 7 0 0 1 7 7" /></>);
+export const Copy = make(<><rect x="9" y="9" width="11" height="11" rx="2.5" /><path d="M5 15V6.5A2.5 2.5 0 0 1 7.5 4H15" /></>);
+export const Edit = make(<><path d="M4 20h4L19 9a2.8 2.8 0 0 0-4-4L4 16z" /><path d="M13.5 6.5l4 4" /></>);
+export const Play = make(<path d="M8 5v14l11-7z" />);
+export const Stop = make(<rect x="6" y="6" width="12" height="12" rx="2" />);
+export const Minus = make(<path d="M5 12h14" />);
+export const Plus = make(<path d="M12 5v14M5 12h14" />);
+export const Check = make(<path d="M5 12.5 10 17.5 19 7" />);
