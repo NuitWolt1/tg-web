@@ -5,7 +5,8 @@ let running = 0;
 const pump = () => { while (running < 4 && queue.length) { const { fn, res } = queue.shift(); running++; fn().then(res).finally(() => { running--; pump(); }); } };
 export const limited = (fn) => new Promise((res) => { queue.push({ fn, res }); pump(); });
 
-export default function Avatar({ client, entity, id, title, size = 46 }) {
+export default function Avatar({ client, entity, id: id0, title, size = 46 }) {
+  const id = (client.__acc || '') + '|' + id0;
   const [src, setSrc] = useState(cache.get(id) || '');
   useEffect(() => {
     if (!entity) return;

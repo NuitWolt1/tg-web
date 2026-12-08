@@ -3,9 +3,11 @@ import { Api } from 'telegram';
 const P = 'tg-web:';
 const get = (k, d) => { try { return JSON.parse(localStorage.getItem(P + k)) ?? d; } catch { return d; } };
 const set = (k, v) => { try { localStorage.setItem(P + k, JSON.stringify(v)); } catch {} };
-const load = (c) => get('c:' + c, { m: [], d: [] });
-const known = () => get('chats', []);
-const save = (c, v) => { set('c:' + c, v); const k = known(); if (!k.includes(c)) set('chats', [...k, c]); };
+let ns = '';
+export const setNs = (v) => { ns = v || ''; };
+const load = (c) => get(ns + 'c:' + c, { m: [], d: [] });
+const known = () => get(ns + 'chats', []);
+const save = (c, v) => { set(ns + 'c:' + c, v); const k = known(); if (!k.includes(c)) set(ns + 'chats', [...k, c]); };
 
 export const LABEL = { photo: 'Фото', voice: 'Голосовое', round: 'Видеосообщение', video: 'Видео', audio: 'Аудио', file: 'Файл', sticker: 'Стикер', other: 'Вложение' };
 
@@ -85,7 +87,7 @@ export function reconcile(c, liveIds) {
 export const ghostsOf = (c) => { const v = load(c), d = new Set(v.d); return { ids: d, recs: v.m.filter((x) => d.has(x.id)) }; };
 export const chatsWithDeleted = () => new Set(known().filter((c) => load(c).d.length));
 export const deletedStats = () => { const k = known().map((c) => load(c).d.length).filter(Boolean); return { n: k.reduce((a, b) => a + b, 0), c: k.length }; };
-export const clearStore = () => Object.keys(localStorage).filter((k) => k.startsWith(P + 'c:') || k === P + 'chats').forEach((k) => localStorage.removeItem(k));
+export const clearStore = () => Object.keys(localStorage).filter((k) => k.startsWith(P + ns + 'c:') || k === P + ns + 'chats').forEach((k) => localStorage.removeItem(k));
 export const getQuiet = () => localStorage.getItem(P + 'quiet') !== '0';
 export const setQuiet = (v) => localStorage.setItem(P + 'quiet', v ? '1' : '0');
 export const getNotif = () => get('notif', { all: false, mode: {} });

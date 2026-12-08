@@ -20,7 +20,8 @@ async function fetchMedia(client, raw, mime) {
 }
 
 // Скачивает медиа из Telegram в браузер. Неудачу не запоминает, можно повторить
-export function useMedia(client, raw, key, mime) {
+export function useMedia(client, raw, key0, mime) {
+  const key = (client.__acc || '') + '|' + key0;
   const [u, setU] = useState(cache.get(key) || '');
   const [failed, setFailed] = useState(false);
   const [n, setN] = useState(0);

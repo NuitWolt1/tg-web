@@ -304,3 +304,13 @@ aside li.hd:hover { background: none; }
 @media (prefers-reduced-motion: reduce) {
   :root, body::before, .bar, .desk header .ava, aside li.on::before, .dots i, .live, .row, .menu, .tools, .toast, .burst { animation: none; }
 }
+
+/* Аккаунты */
+.accs { margin: 18px 0 6px; }
+.cell.acc { justify-content: flex-start; }
+.cell.acc .grow { flex: 1; min-width: 0; }
+.cell.acc .grow b, .cell.acc .grow small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cell.acc > svg { flex: none; color: var(--green); }
+.cell.acc.on { border: 1px solid color-mix(in srgb, var(--c1) 55%, transparent); box-shadow: var(--rim), var(--glow); }
+.cell.acc.add .ava { display: grid; place-items: center; }
+.cell.acc.add .ava svg { width: 20px; height: 20px; }

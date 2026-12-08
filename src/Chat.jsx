@@ -3,7 +3,6 @@ import { Api } from 'telegram';
 import { CustomFile } from 'telegram/client/uploads';
 import { NewMessage, Raw } from 'telegram/events';
 import { getPeerId } from 'telegram/Utils';
-import { clearSaved } from './tg.js';
 import * as store from './store.js';
 import Avatar from './Avatar.jsx';
 import Media from './Media.jsx';
@@ -70,7 +69,7 @@ const notify = async (title, body, tag) => {
   } catch {}
 };
 
-export default function Chat({ client, onLogout }) {
+export default function Chat({ client, onLogout, accounts = [], activeId, onSwitch, onAdd, onMe }) {
   const [dialogs, setDialogs] = useState([]);
   const [active, setActive] = useState(null);
   const [msgs, setMsgs] = useState([]);
@@ -179,7 +178,7 @@ export default function Chat({ client, onLogout }) {
   };
 
   useEffect(() => {
-    client.getMe().then(setMe).catch(() => {});
+    client.getMe().then((u) => { setMe(u); onMe?.(u); }).catch(() => {});
     client.invoke(new Api.messages.GetDialogFilters()).then((r) => {
       const arr = Array.isArray(r) ? r : r.filters || [];
       setFolders(arr.filter((f) => f.className === 'DialogFilter' || f.className === 'DialogFilterChatlist')
@@ -453,7 +452,7 @@ export default function Chat({ client, onLogout }) {
 
   const logout = async () => {
     try { await client.invoke(new Api.auth.LogOut()); } catch {}
-    store.clearStore(); clearSaved(); onLogout();
+    store.clearStore(); onLogout();
   };
 
   const toggleArchive = async (d) => {
@@ -554,6 +553,19 @@ export default function Chat({ client, onLogout }) {
             <h2>{[me?.firstName, me?.lastName].filter(Boolean).join(' ')}</h2>
             <p>{me?.username ? '@' + me.username : 'username не задан'}</p>
             {me?.phone && <p>+{me.phone}</p>}
+            <div className="cells accs">
+              {accounts.map((a) => (
+                <button key={a.id} type="button" className={'cell acc' + (a.id === activeId ? ' on' : '')} onClick={() => a.id !== activeId && onSwitch?.(a.id)}>
+                  <span className="ava" style={{ width: 42, height: 42 }}><b>{((a.name || '?').trim()[0] || '?').toUpperCase()}</b></span>
+                  <span className="grow"><b>{a.name || 'Аккаунт'}</b><small>{a.phone ? '+' + a.phone : 'Подключён'}</small></span>
+                  {a.id === activeId && <Ic.Check />}
+                </button>
+              ))}
+              <button type="button" className="cell acc add" onClick={onAdd}>
+                <span className="ava" style={{ width: 42, height: 42 }}><b><Ic.Plus /></b></span>
+                <span className="grow"><b>Добавить аккаунт</b><small>Войти ещё в один Telegram</small></span>
+              </button>
+            </div>
             <div className="cells">
               <button className="cell" onClick={toggleNotif}>
                 <span><b>Уведомления</b><small>Работают, пока приложение открыто или только свёрнуто</small></span>
