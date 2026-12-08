@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Flip, Mic } from './Icons.jsx';
-import { buildLofi, lofiLabel, qualityScore } from './lofi.js';
+import { audioBitrate, buildLofi, lofiLabel, qualityScore } from './lofi.js';
 
 const pick = (list) => list.find((t) => window.MediaRecorder?.isTypeSupported(t));
 const fmt = (s = 0) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
@@ -47,7 +47,7 @@ export default function Recorder({ mode, opts, onDone, onCancel }) {
         const media = await navigator.mediaDevices.getUserMedia(mode === 'round'
           ? { video: { facingMode: 'user', width: { ideal: res }, height: { ideal: res }, frameRate: { ideal: fps } }, audio: true }
           : { audio: true });
-        s.media = media; let src = media;
+        s.media = media; let src = media, abps;
         if (mode === 'round') {
           s.cam = new MediaStream(media.getVideoTracks());
           s.facing = media.getVideoTracks()[0]?.getSettings().facingMode || 'user'; setFacing(s.facing);
@@ -56,6 +56,7 @@ export default function Recorder({ mode, opts, onDone, onCancel }) {
           let audio = media.getAudioTracks();
           const q = qualityScore(res);
           if (opts.lofi !== false && q < 0.99) {
+            abps = audioBitrate(q);
             const lf = await buildLofi(new MediaStream(audio), q).catch(() => null);
             if (lf) { s.ctx = lf.ctx; audio = [lf.track]; }
             setSound(lf ? 'Звук: ' + lofiLabel(q) : 'Звук: обработка недоступна на этом устройстве');
@@ -67,7 +68,7 @@ export default function Recorder({ mode, opts, onDone, onCancel }) {
         }
         const type = mode === 'round' ? pick(['video/mp4', 'video/webm;codecs=vp8,opus', 'video/webm']) : pick(['audio/mp4', 'audio/webm;codecs=opus', 'audio/webm']);
         const bits = Math.max(2e5, Math.min(8e6, res * res * fps * 0.06));
-        s.rec = new MediaRecorder(src, { ...(type ? { mimeType: type } : {}), ...(mode === 'round' ? { videoBitsPerSecond: bits } : {}) });
+        s.rec = new MediaRecorder(src, { ...(type ? { mimeType: type } : {}), ...(mode === 'round' ? { videoBitsPerSecond: bits, ...(abps ? { audioBitsPerSecond: abps } : {}) } : {}) });
         s.rec.ondataavailable = (e) => e.data.size && s.chunks.push(e.data);
         s.rec.start(500); s.t0 = Date.now();
         s.timer = setInterval(() => { const n = Math.round((Date.now() - s.t0) / 1000); setSec(n); if (n >= 59) finish(true); }, 500);

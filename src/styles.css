@@ -7,6 +7,7 @@
 @keyframes blink { 0%, 80%, 100% { opacity: .25; } 40% { opacity: 1; } }
 @keyframes rise { from { opacity: 0; transform: translateY(6px) scale(.98); } }
 @keyframes pop { from { opacity: 0; transform: scale(.94) translateY(-4px); } }
+@keyframes burst { 0% { transform: translate(-50%, -50%) scale(.3); opacity: 0; } 25% { transform: translate(-50%, -50%) scale(1.25); opacity: 1; } 100% { transform: translate(-50%, -95%) scale(1); opacity: 0; } }
 @keyframes sheet { from { opacity: 0; transform: translateY(10px); } }
 
 :root {
@@ -89,7 +90,7 @@ aside header.top { border: 0; min-height: 0; padding: calc(16px + env(safe-area-
 .folders i { font-style: normal; font-size: .72rem; font-weight: 800; background: var(--grad); color: var(--ink); border-radius: 999px; padding: 0 6px; }
 
 aside ul { list-style: none; margin: 0; padding: 8px 0 calc(104px + env(safe-area-inset-bottom)); overflow-y: auto; flex: 1; }
-aside li { position: relative; display: flex; gap: 12px; align-items: center; padding: 11px 12px; margin: 2px 8px; border-radius: 20px; cursor: pointer; transition: background .2s; }
+aside li { -webkit-touch-callout: none; user-select: none; position: relative; display: flex; gap: 12px; align-items: center; padding: 11px 12px; margin: 2px 8px; border-radius: 20px; cursor: pointer; transition: background .2s; }
 aside li:hover { background: #ffffff0f; }
 aside li.on { background: #ffffff18; }
 aside li.on::before { content: ""; position: absolute; inset: 0; border-radius: inherit; padding: 1.5px; background: var(--rgb); animation: spin 5s linear infinite; pointer-events: none;
@@ -143,7 +144,7 @@ aside li.hd:hover { background: none; }
 .row.gone .tape { opacity: .45; }
 .bin { display: grid; color: var(--red); }
 .bin svg { width: 18px; height: 18px; }
-.tape { max-width: 100%; min-width: 0; padding: 9px 14px 6px; font-size: .96rem; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; box-shadow: var(--rim); cursor: default; }
+.tape { position: relative; max-width: 100%; min-width: 0; padding: 9px 14px 6px; font-size: .96rem; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; box-shadow: var(--rim); cursor: default; }
 .tape.in { background: var(--glass); border: 1px solid #ffffff24; border-radius: 20px 20px 20px 6px; }
 .tape.out { color: #fff; border: 1px solid #ffffff3a; border-radius: 20px 20px 6px 20px;
   background: linear-gradient(135deg, color-mix(in srgb, var(--c1) 66%, #05050c), color-mix(in srgb, var(--c3) 66%, #05050c)); box-shadow: var(--rim), 0 4px 22px color-mix(in srgb, var(--c1) 28%, transparent); }
@@ -231,9 +232,12 @@ aside li.hd:hover { background: none; }
 .stp-v em { position: absolute; right: 14px; color: var(--dim); font-style: normal; font-size: .85rem; pointer-events: none; }
 .emojis { display: grid; grid-template-columns: repeat(auto-fill, minmax(44px, 1fr)); gap: 6px; max-height: 136px; overflow-y: auto; }
 .emojis button { height: 44px; padding: 0; font-size: 1.35rem; border-radius: 14px; }
+.emojis.scroll { display: flex; max-height: none; overflow-x: auto; scrollbar-width: none; }
+.emojis.scroll button { flex: none; width: 48px; }
+.burst { position: absolute; left: 50%; top: 50%; z-index: 2; font-size: 3rem; line-height: 1; pointer-events: none; animation: burst .8s ease-out forwards; }
 .emojis button.on { background: #ffffff2e; border-color: var(--c2); box-shadow: 0 0 0 2px color-mix(in srgb, var(--c2) 35%, transparent); }
 .go { display: flex; align-items: center; justify-content: center; gap: 10px; width: 100%; height: 50px; border-radius: 16px; font-size: 1rem; }
-.go svg { width: 18px; height: 18px; fill: currentColor; }
+.go svg { width: 18px; height: 18px; }
 .go.stop { background: #ff4d6d22; color: var(--red); border: 1px solid #ff8fa855; box-shadow: none; }
 .prog { height: 6px; border-radius: 999px; background: #ffffff14; overflow: hidden; }
 .prog i { display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg, var(--c1), var(--c2)); transition: width .2s; }
@@ -281,6 +285,10 @@ aside li.hd:hover { background: none; }
 .mic { display: grid; place-items: center; width: 110px; height: 110px; border-radius: 50%; background: var(--fill); border: 1px solid var(--line); box-shadow: var(--glow); }
 .dot { width: 12px; height: 12px; border-radius: 50%; background: #ff4d6d; box-shadow: 0 0 14px #ff4d6d; animation: blink 1s infinite; }
 
+.asheet { position: absolute; inset: 0; z-index: 15; display: grid; align-items: end; background: #000a; backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px); animation: rise .15s ease-out; }
+.asheet-in { display: grid; gap: 10px; padding: 18px 16px calc(16px + env(safe-area-inset-bottom)); background: #0b0b16; border-top: 1px solid var(--line); border-radius: 26px 26px 0 0; }
+.asheet-in b { text-align: center; font: 700 1rem var(--display); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
 @media (max-width: 720px) {
   .app { grid-template-columns: 1fr; padding: 0; gap: 0; }
   .app:not(.open) section { display: none; }
@@ -294,5 +302,5 @@ aside li.hd:hover { background: none; }
   .tools { max-height: 50%; }
 }
 @media (prefers-reduced-motion: reduce) {
-  :root, body::before, .bar, .desk header .ava, aside li.on::before, .dots i, .live, .row, .menu, .tools, .toast { animation: none; }
+  :root, body::before, .bar, .desk header .ava, aside li.on::before, .dots i, .live, .row, .menu, .tools, .toast, .burst { animation: none; }
 }

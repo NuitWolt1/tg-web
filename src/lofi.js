@@ -1,35 +1,13 @@
-const WORKLET = `
-class Crush extends AudioWorkletProcessor {
-  constructor(o) {
-    super();
-    const p = o.processorOptions;
-    this.hold = p.hold;
-    this.step = 2 / Math.pow(2, p.bits);
-    this.noise = p.noise;
-    this.n = 0;
-    this.v = 0;
-  }
-  process(inputs, outputs) {
-    const i = inputs[0][0], out = outputs[0];
-    if (!i) return true;
-    for (let k = 0; k < i.length; k++) {
-      if (this.n++ % this.hold === 0) this.v = i[k];
-      const y = Math.round(this.v / this.step) * this.step + (Math.random() * 2 - 1) * this.noise;
-      for (let c = 0; c < out.length; c++) out[c][k] = y;
-    }
-    return true;
-  }
-}
-registerProcessor('crush', Crush);
-`;
-
 export const qualityScore = (res) => Math.min(1, Math.max(0, Math.log2(res / 144) / Math.log2(1080 / 144)));
 
-export const lofiLabel = (q) => (q >= 0.99 ? '' : q >= 0.7 ? 'слегка сжатый' : q >= 0.55 ? 'как по городскому телефону' : q >= 0.3 ? 'как на старом телефоне' : 'как на кнопочном телефоне');
+export const lofiLabel = (q) => (q >= 0.99 ? '' : q >= 0.7 ? 'чуть хуже обычного' : q >= 0.55 ? 'заметно хуже' : q >= 0.3 ? 'плохой' : 'очень плохой');
 
-const filter = (ctx, type, f) => {
+export const audioBitrate = (q) => Math.round(12000 * Math.pow(64000 / 12000, q));
+
+const filter = (ctx, type, f, extra = {}) => {
   const n = ctx.createBiquadFilter();
   n.type = type; n.frequency.value = f;
+  Object.entries(extra).forEach(([k, v]) => { n[k].value = v; });
   return n;
 };
 
@@ -47,23 +25,25 @@ export async function buildLofi(stream, q) {
   const ctx = new Ctx();
   try { await ctx.resume(); } catch {}
   if (ctx.state !== 'running') { ctx.close().catch(() => {}); return null; }
+  const lp = 20000 * Math.pow(0.15, bad);
   const src = ctx.createMediaStreamSource(stream);
-  const hp = filter(ctx, 'highpass', 80 + bad * 420);
-  const lp = 20000 * Math.pow(0.13, bad);
+  const hp = filter(ctx, 'highpass', 80 + bad * 320);
   const lp1 = filter(ctx, 'lowpass', lp), lp2 = filter(ctx, 'lowpass', lp);
+  const mid = filter(ctx, 'peaking', 1800, { Q: 0.9, gain: bad * 5 });
   const shaper = ctx.createWaveShaper();
-  shaper.curve = curve(1 + bad * 4);
+  shaper.curve = curve(1 + bad * 1.5);
   const gain = ctx.createGain();
-  gain.gain.value = 1 + bad * 0.3;
+  gain.gain.value = 1 + bad * 0.25;
   const dest = ctx.createMediaStreamDestination();
-  src.connect(hp); hp.connect(lp1); lp1.connect(lp2);
-  try {
-    const url = URL.createObjectURL(new Blob([WORKLET], { type: 'application/javascript' }));
-    await ctx.audioWorklet.addModule(url);
-    URL.revokeObjectURL(url);
-    const crush = new AudioWorkletNode(ctx, 'crush', { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [1], processorOptions: { hold: 1 + Math.round(bad * 7), bits: 16 - Math.round(bad * 10), noise: bad * 0.01 } });
-    lp2.connect(crush); crush.connect(shaper);
-  } catch { lp2.connect(shaper); }
-  shaper.connect(gain); gain.connect(dest);
+  src.connect(hp); hp.connect(lp1); lp1.connect(lp2); lp2.connect(mid); mid.connect(shaper); shaper.connect(gain); gain.connect(dest);
+  const buf = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate);
+  const d = buf.getChannelData(0);
+  for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+  const noise = ctx.createBufferSource();
+  noise.buffer = buf; noise.loop = true;
+  const nf = filter(ctx, 'lowpass', lp), ng = ctx.createGain();
+  ng.gain.value = bad * 0.01;
+  noise.connect(nf); nf.connect(ng); ng.connect(dest);
+  noise.start();
   return { ctx, track: dest.stream.getAudioTracks()[0] };
 }

@@ -100,3 +100,7 @@ export const getSilent = () => get('silent', false);
 export const setSilent = (v) => set('silent', v);
 export const getMass = () => get('mass', { count: 10, emoji: '👍' });
 export const setMass = (v) => set('mass', v);
+export const getQuick = () => get('quick', { on: true, e: '👍' });
+export const setQuick = (v) => set('quick', v);
+export const getRecent = () => get('recent', []);
+export const setRecent = (v) => set('recent', v);

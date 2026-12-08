@@ -10,6 +10,7 @@ import Media from './Media.jsx';
 import Recorder from './Recorder.jsx';
 import Stickers from './Stickers.jsx';
 import Rich from './Rich.jsx';
+import { createTapper } from './tap.js';
 import Tools, { DELAY_MAX, DELAY_MIN, MASS_DELAY, MASS_MAX, SPAM_MAX, clamp, previewStyle, stylesOf } from './Tools.jsx';
 import * as Ic from './Icons.jsx';
 
@@ -97,6 +98,12 @@ export default function Chat({ client, onLogout }) {
   const [mass, setMass] = useState(store.getMass);
   const [massState, setMassState] = useState(null);
   const massRef = useRef(null);
+  const [quick, setQuick] = useState(store.getQuick);
+  const [recent, setRecent] = useState(store.getRecent);
+  const [burst, setBurst] = useState(null);
+  const tapper = useRef(createTapper()).current;
+  const [rowMenu, setRowMenu] = useState(null);
+  const press = useRef({ t: 0, fired: false });
   const [replyTo, setReplyTo] = useState(null);
   const [editing, setEditing] = useState(null);
   const [silent, setSilentState] = useState(store.getSilent);
@@ -128,17 +135,23 @@ export default function Chat({ client, onLogout }) {
   };
   const keep = (cid, m) => raw.current.set(cid + ':' + m.id, m);
 
-  const loadDialogs = async () => {
-    const ds = await client.getDialogs({ limit: 100 });
-    const list = ds.map((d) => {
-      const en = d.entity;
-      return {
-        id: String(d.id), entity: en, title: d.title || 'Без названия', last: store.previewOf(d.message),
-        date: d.message?.date, unread: d.unreadCount, readMax: d.dialog?.readOutboxMaxId ?? 0, user: en?.className === 'User',
-        username: en?.username || '', kind: en?.className === 'User' ? (en.bot ? 'bot' : 'user') : en?.broadcast ? 'channel' : 'group',
-        contact: !!en?.contact, muted: (d.dialog?.notifySettings?.muteUntil || 0) > Date.now() / 1000, archived: !!d.archived, mark: !!d.dialog?.unreadMark,
-      };
-    });
+  const toDialog = (d, archived) => {
+    const en = d.entity;
+    return {
+      id: String(d.id), entity: en, title: d.title || 'Без названия', last: store.previewOf(d.message),
+      date: d.message?.date, unread: d.unreadCount, readMax: d.dialog?.readOutboxMaxId ?? 0, user: en?.className === 'User',
+      username: en?.username || '', kind: en?.className === 'User' ? (en.bot ? 'bot' : 'user') : en?.broadcast ? 'channel' : 'group',
+      contact: !!en?.contact, muted: (d.dialog?.notifySettings?.muteUntil || 0) > Date.now() / 1000, archived, mark: !!d.dialog?.unreadMark,
+    };
+  };
+
+  const loadDialogs = async (withArchive = false) => {
+    const main = (await client.getDialogs({ limit: 100 })).map((d) => toDialog(d, false));
+    const ids = new Set(main.map((d) => d.id));
+    const arch = withArchive
+      ? (await client.getDialogs({ limit: 100, archived: true }).catch(() => [])).map((d) => toDialog(d, true))
+      : dialogsRef.current.filter((d) => d.archived);
+    const list = [...main, ...arch.filter((d) => !ids.has(d.id))];
     setDialogs(list);
     return list;
   };
@@ -176,7 +189,7 @@ export default function Chat({ client, onLogout }) {
       const list = (r.reactions || []).filter((x) => !x.inactive && !x.premium).map((x) => x.reaction).slice(0, 24);
       if (list.length) setRxList(list);
     }).catch(() => {});
-    loadDialogs().then(sync);
+    loadDialogs(true).then((l) => sync(l.filter((d) => !d.archived)));
     const onMsg = (ev) => {
       const m = ev.message, cid = String(m.chatId), p = store.plain(m);
       store.remember(cid, [p]); keep(cid, m);
@@ -187,6 +200,7 @@ export default function Chat({ client, onLogout }) {
         const who = d && !d.user && p.s ? p.s + ': ' : '';
         notify(d?.title || 'Новое сообщение', who + (p.t || (p.k === 'sticker' ? (p.e || '') + ' Стикер' : store.LABEL[p.k] || '')), cid);
       }
+      if (dialogsRef.current.find((x) => x.id === cid)?.archived) setDialogs((ds) => ds.map((x) => (x.id === cid ? { ...x, last: store.previewOf(m), date: m.date, unread: m.out ? x.unread : (x.unread || 0) + 1 } : x)));
       loadDialogs();
     };
     const onRaw = (u) => {
@@ -199,11 +213,12 @@ export default function Chat({ client, onLogout }) {
       else if (u instanceof Api.UpdateChannelUserTyping) flagTyping(String(getPeerId(new Api.PeerChannel({ channelId: u.channelId }))), stop(u.action));
       else if (u instanceof Api.UpdateMessageReactions) putReacts(String(getPeerId(u.peer)), u.msgId, store.reactsOf(u.reactions));
       else if ((u instanceof Api.UpdateEditMessage || u instanceof Api.UpdateEditChannelMessage) && u.message?.className === 'Message') putEdit(String(getPeerId(u.message.peerId)), store.plain(u.message));
+      else if (u instanceof Api.UpdateFolderPeers) loadDialogs(true);
       else if (u instanceof Api.UpdateDeleteMessages) afterDelete(store.markDeleted(u.messages));
       else if (u instanceof Api.UpdateDeleteChannelMessages) afterDelete(store.markDeleted(u.messages, String(getPeerId(new Api.PeerChannel({ channelId: u.channelId })))));
     };
     const e1 = new NewMessage({});
-    const e2 = new Raw({ types: [Api.UpdateReadHistoryOutbox, Api.UpdateUserTyping, Api.UpdateChatUserTyping, Api.UpdateChannelUserTyping, Api.UpdateDeleteMessages, Api.UpdateDeleteChannelMessages, Api.UpdateMessageReactions, Api.UpdateEditMessage, Api.UpdateEditChannelMessage] });
+    const e2 = new Raw({ types: [Api.UpdateReadHistoryOutbox, Api.UpdateUserTyping, Api.UpdateChatUserTyping, Api.UpdateChannelUserTyping, Api.UpdateDeleteMessages, Api.UpdateDeleteChannelMessages, Api.UpdateMessageReactions, Api.UpdateEditMessage, Api.UpdateEditChannelMessage, Api.UpdateFolderPeers] });
     client.addEventHandler(onMsg, e1); client.addEventHandler(onRaw, e2);
     return () => { client.removeEventHandler(onMsg, e1); client.removeEventHandler(onRaw, e2); };
   }, []);
@@ -312,6 +327,14 @@ export default function Chat({ client, onLogout }) {
     if (spamRef.current === job) { spamRef.current = null; setSpamState(null); }
   };
   const saveMass = (v) => { setMass(v); store.setMass(v); };
+  const saveQuick = (v) => { setQuick(v); store.setQuick(v); };
+  const quickE = rxList.includes(quick.e) ? quick.e : rxList[0];
+  const pickList = [...recent.filter((e) => rxList.includes(e)), ...rxList.filter((e) => !recent.includes(e))];
+  const bumpRecent = (e) => { const v = [e, ...recent.filter((x) => x !== e)].slice(0, 8); setRecent(v); store.setRecent(v); };
+  const quickReact = (m) => {
+    if (!(m.r || []).some((x) => x.c && x.e === quickE)) { setBurst({ id: m.id, e: quickE, k: Date.now() }); setTimeout(() => setBurst(null), 800); }
+    react(m, quickE);
+  };
   function stopMass() {
     if (massRef.current) massRef.current.stop = true;
     massRef.current = null; setMassState(null);
@@ -352,6 +375,7 @@ export default function Chat({ client, onLogout }) {
   const react = async (m, e) => {
     const chat = active, drop = (m.r || []).some((x) => x.c && x.e === e);
     setRx(null);
+    if (!drop) bumpRecent(e);
     try {
       await client.invoke(new Api.messages.SendReaction({ peer: chat.entity, msgId: m.id, reaction: drop ? [] : [new Api.ReactionEmoji({ emoticon: e })] }));
       putReacts(chat.id, m.id, nextReacts(m.r, e, drop));
@@ -432,20 +456,42 @@ export default function Chat({ client, onLogout }) {
     store.clearStore(); clearSaved(); onLogout();
   };
 
+  const toggleArchive = async (d) => {
+    const to = d.archived ? 0 : 1;
+    setRowMenu(null);
+    setDialogs((ds) => ds.map((x) => (x.id === d.id ? { ...x, archived: !d.archived } : x)));
+    if (to === 1 && activeRef.current?.id === d.id) setActive(null);
+    try {
+      const peer = await client.getInputEntity(d.entity);
+      await client.invoke(new Api.folders.EditPeerFolders({ folderPeers: [new Api.InputFolderPeer({ peer, folderId: to })] }));
+      say(to ? 'Чат перемещён в архив' : 'Чат возвращён из архива');
+      loadDialogs(true);
+    } catch (err) {
+      setDialogs((ds) => ds.map((x) => (x.id === d.id ? { ...x, archived: d.archived } : x)));
+      say(err.errorMessage || err.message);
+    }
+  };
+
   const searchOn = q.trim().length >= 2;
   const qs = q.trim().toLowerCase().replace(/^@/, '');
   const curFolder = folders.find((f) => f.id === folder);
+  const archivedList = dialogs.filter((d) => d.archived), activeList = dialogs.filter((d) => !d.archived);
+  const archUnread = archivedList.reduce((a, d) => a + (d.unread || 0), 0);
   const shown = searchOn
     ? dialogs.filter((d) => d.title.toLowerCase().includes(qs) || d.username.toLowerCase().includes(qs))
-    : dialogs.filter((d) => !curFolder || inFolder(d, curFolder.f));
-  const folderTabs = folders.map((f) => ({ ...f, unread: dialogs.filter((d) => inFolder(d, f.f)).reduce((a, d) => a + (d.unread || 0), 0) }));
+    : folder === 'archive' ? archivedList : activeList.filter((d) => !curFolder || inFolder(d, curFolder.f));
+  const folderTabs = folders.map((f) => ({ ...f, unread: activeList.filter((d) => inFolder(d, f.f)).reduce((a, d) => a + (d.unread || 0), 0) }));
   const knownIds = new Set(dialogs.map((d) => d.id));
   const peopleShown = people.filter((e) => !knownIds.has(eid(e)));
   const row = (d) => (
-    <li key={d.id} className={d.id === active?.id ? 'on' : ''} onClick={() => { setActive(d); if (searchOn) setQ(''); }}>
+    <li key={d.id} className={d.id === active?.id ? 'on' : ''}
+      onClick={() => { if (press.current.fired) { press.current.fired = false; return; } setActive(d); if (searchOn) setQ(''); }}
+      onContextMenu={(e) => { e.preventDefault(); setRowMenu(d); }}
+      onTouchStart={() => { press.current.fired = false; clearTimeout(press.current.t); press.current.t = setTimeout(() => { press.current.fired = true; setRowMenu(d); }, 500); }}
+      onTouchMove={() => clearTimeout(press.current.t)} onTouchEnd={() => clearTimeout(press.current.t)} onTouchCancel={() => clearTimeout(press.current.t)}>
       <Avatar client={client} entity={d.entity} id={d.id} title={d.title} size={56} />
       <span className="meta">
-        <b>{d.title}{delChats.has(d.id) && <Ic.Trash className="mini" aria-label="Есть удалённые сообщения" />}{nt.mode[d.id] === 'off' && <Ic.BellOff className="mini" aria-label="Уведомления выключены" />}</b>
+        <b>{d.title}{d.archived && folder !== 'archive' && <Ic.Archive className="mini" aria-label="В архиве" />}{delChats.has(d.id) && <Ic.Trash className="mini" aria-label="Есть удалённые сообщения" />}{nt.mode[d.id] === 'off' && <Ic.BellOff className="mini" aria-label="Уведомления выключены" />}</b>
         {typing[d.id] ? <small className="typing">печатает <Dots /></small> : <small>{d.last}</small>}
       </span>
       <span className="side">
@@ -454,7 +500,8 @@ export default function Chat({ client, onLogout }) {
       </span>
     </li>
   );
-  const readMax = dialogs.find((d) => d.id === active?.id)?.readMax ?? 0;
+  const archDialog = dialogs.find((d) => d.id === active?.id);
+  const readMax = archDialog?.readMax ?? 0;
   const lastOut = [...all].reverse().find((m) => m.o && !ghost.ids.has(m.id))?.id;
   const isUser = active?.entity?.className === 'User';
   const notifOn = nt.all && permOk;
@@ -470,12 +517,13 @@ export default function Chat({ client, onLogout }) {
         <div className="bar" />
         {tab === 'chats' ? (<>
           <div className="search"><input placeholder="Чаты, @username, сообщения" value={q} onChange={(e) => setQ(e.target.value)} /></div>
-          {!searchOn && folders.length > 0 && (
+          {!searchOn && (folders.length > 0 || archivedList.length > 0 || folder === 'archive') && (
             <div className="folders">
               <button className={folder === 'all' ? 'on' : ''} onClick={() => setFolder('all')}>Все</button>
               {folderTabs.map((f) => (
                 <button key={f.id} className={folder === f.id ? 'on' : ''} onClick={() => setFolder(f.id)}>{f.title}{f.unread > 0 && <i>{f.unread}</i>}</button>
               ))}
+              <button className={folder === 'archive' ? 'on' : ''} onClick={() => setFolder('archive')}>Архив{archUnread > 0 && <i>{archUnread}</i>}</button>
             </div>
           )}
           <ul>
@@ -498,7 +546,7 @@ export default function Chat({ client, onLogout }) {
             ))}
             {searchOn && searching && <li className="empty">Ищу…</li>}
             {searchOn && !searching && !shown.length && !peopleShown.length && !hits.length && <li className="empty">Ничего не найдено</li>}
-            {!searchOn && !shown.length && <li className="empty">Чатов не найдено</li>}
+            {!searchOn && !shown.length && <li className="empty">{folder === 'archive' ? 'В архиве нет чатов' : 'Чатов не найдено'}</li>}
           </ul>
         </>) : (() => { const st = store.deletedStats(); return (
           <div className="profile">
@@ -525,13 +573,22 @@ export default function Chat({ client, onLogout }) {
                 </label>
               </div>
               <button className="cell" onClick={() => saveRs({ ...rs, lofi: rs.lofi === false })}>
-                <span><b>Звук кружка как на кнопочном телефоне</b><small>Чем ниже качество кружка, тем хуже звук. На 1080p звук без обработки</small></span>
+                <span><b>Плохой звук при низком качестве кружка</b><small>Чем ниже качество, тем глуше звук, больше шума и сильнее сжатие. На 1080p звук без обработки</small></span>
                 <i className={'sw' + (rs.lofi !== false ? ' on' : '')} />
               </button>
               <div className="cell"><span><b>Архив удалённых</b><small>{st.n} сообщений, чатов: {st.c}</small></span></div>
             </div>
             <button className="danger" onClick={logout}>Выйти из аккаунта</button>
           </div>); })()}
+        {rowMenu && (
+          <div className="asheet" onClick={() => setRowMenu(null)}>
+            <div className="asheet-in" onClick={(e) => e.stopPropagation()}>
+              <b>{rowMenu.title}</b>
+              <button type="button" className="go" onClick={() => toggleArchive(rowMenu)}><Ic.Archive />{rowMenu.archived ? 'Вернуть из архива' : 'Архивировать чат'}</button>
+              <button type="button" className="ghost" onClick={() => setRowMenu(null)}>Отмена</button>
+            </div>
+          </div>
+        )}
         <nav className="tabs">
           <button className={tab === 'chats' ? 'on' : ''} onClick={() => setTab('chats')}><Ic.Chat />Чаты</button>
           <button className={tab === 'profile' ? 'on' : ''} onClick={() => setTab('profile')}><Ic.User />Профиль</button>
@@ -546,6 +603,7 @@ export default function Chat({ client, onLogout }) {
               <b className="title">{active.title}</b>
               {typing[active.id] && <small className="typing">печатает <Dots /></small>}
             </span>
+            {archDialog && <button type="button" className={'ib' + (archDialog.archived ? ' act' : '')} onClick={() => toggleArchive(archDialog)} aria-label={archDialog.archived ? 'Вернуть из архива' : 'Архивировать чат'} title={archDialog.archived ? 'Вернуть из архива' : 'Архивировать чат'}><Ic.Archive /></button>}
             <button type="button" className={'ib' + (chatOn ? ' act' : '')} onClick={toggleChat} aria-label="Уведомления этого чата" title={chatOn ? 'Уведомления чата включены' : 'Уведомления чата выключены'}>{chatOn ? <Ic.Bell /> : <Ic.BellOff />}</button>
             <button type="button" className={'ib' + (quiet ? ' act' : '')} onClick={toggleQuiet} aria-label="Тихое чтение" title={quiet ? 'Тихое чтение: собеседник не видит, что вы прочитали' : 'Собеседник видит, что вы прочитали'}>{quiet ? <Ic.EyeOff /> : <Ic.Eye />}</button>
           </header>
@@ -555,13 +613,14 @@ export default function Chat({ client, onLogout }) {
               const qt = m.rp ? byId.get(m.rp) : null;
               const tapMsg = (ev) => {
                 if (gone || ev.target.closest('a, button, audio, video, input, .pic, .lb, .spoiler:not(.open)')) return;
-                setRx((c) => (c === m.id ? null : m.id));
+                tapper(m.id, () => setRx((c) => (c === m.id ? null : m.id)), quick.on ? () => quickReact(m) : null);
               };
               return (
                 <Fragment key={m.id}>
                   <div className={'row ' + (m.o ? 'out' : 'in') + (gone ? ' gone' : '')}>
                     {gone && m.o && <span className="bin" title="Удалено"><Ic.Trash /></span>}
                     <div className={'tape ' + (m.o ? 'out' : 'in') + (bare ? ' bare' : '')} onClick={tapMsg}>
+                      {burst?.id === m.id && <span className="burst" key={burst.k}>{burst.e}</span>}
                       {!m.o && !isUser && m.s && <i>{m.s}</i>}
                       {qt && <div className="quote"><b>{qt.o ? 'Вы' : qt.s || active.title}</b><small>{snip(qt)}</small></div>}
                       <Media client={client} raw={raw.current.get(active.id + ':' + m.id)} m={{ ...m, gone }} ck={active.id} />
@@ -583,7 +642,7 @@ export default function Chat({ client, onLogout }) {
                   {rx === m.id && (
                     <div className={'menu ' + (m.o ? 'out' : 'in')} ref={(el) => el?.scrollIntoView({ block: 'nearest' })}>
                       <div className="rxbar">
-                        {rxList.map((e) => <button type="button" key={e} className={(m.r || []).some((x) => x.c && x.e === e) ? 'on' : ''} onClick={() => react(m, e)}>{e}</button>)}
+                        {pickList.map((e) => <button type="button" key={e} className={(m.r || []).some((x) => x.c && x.e === e) ? 'on' : ''} onClick={() => react(m, e)}>{e}</button>)}
                       </div>
                       <div className="acts">
                         <button type="button" onClick={() => startReply(m)}><Ic.Reply />Ответить</button>
@@ -602,7 +661,7 @@ export default function Chat({ client, onLogout }) {
           {tools && (
             <Tools tab={toolsTab} setTab={setToolsTab} onClose={() => setTools(false)} fmt={fmt} saveFmt={saveFmt} toggleStyle={toggleStyle}
               silent={silent} saveSilent={saveSilent} spam={spam} saveSpam={saveSpam} spamState={spamState} runSpam={runSpam} stopSpam={stopSpam}
-              mass={mass} saveMass={saveMass} massState={massState} runMass={runMass} stopMass={stopMass} rxList={rxList} />
+              mass={mass} saveMass={saveMass} massState={massState} runMass={runMass} stopMass={stopMass} rxList={rxList} quick={quick} quickE={quickE} saveQuick={saveQuick} />
           )}
           {(replyTo || editing) && (
             <div className="ctx">

@@ -49,12 +49,12 @@ const Run = ({ state, idle, onRun, onStop }) => (
   <>
     {state && <div className="prog"><i style={{ width: Math.round((state.done / state.total) * 100) + '%' }} /></div>}
     <button type="button" className={'go' + (state ? ' stop' : '')} onClick={state ? onStop : onRun}>
-      {state ? <><Stop />Остановить: {state.done} из {state.total}</> : <><Play />{idle}</>}
+      {state ? <><Stop fill="currentColor" />Остановить: {state.done} из {state.total}</> : <><Play fill="currentColor" />{idle}</>}
     </button>
   </>
 );
 
-export default function Tools({ tab, setTab, onClose, fmt, saveFmt, toggleStyle, silent, saveSilent, spam, saveSpam, spamState, runSpam, stopSpam, mass, saveMass, massState, runMass, stopMass, rxList }) {
+export default function Tools({ tab, setTab, onClose, fmt, saveFmt, toggleStyle, silent, saveSilent, spam, saveSpam, spamState, runSpam, stopSpam, mass, saveMass, massState, runMass, stopMass, rxList, quick, quickE, saveQuick }) {
   const emoji = rxList.includes(mass.emoji) ? mass.emoji : rxList[0];
   const massN = clamp(mass.count, 1, MASS_MAX);
   const fast = Number(spam.delay) < 300;
@@ -105,6 +105,18 @@ export default function Tools({ tab, setTab, onClose, fmt, saveFmt, toggleStyle,
 
       {tab === 'react' && (
         <div className="tools-b">
+          <div className="card">
+            <h4>Быстрая реакция</h4>
+            <div className="seg">
+              {[[true, 'Включена'], [false, 'Выключена']].map(([v, l]) => <button type="button" key={l} className={quick.on === v ? 'on' : ''} onClick={() => saveQuick({ ...quick, on: v })}>{l}</button>)}
+            </div>
+            {quick.on && (
+              <div className="emojis scroll">
+                {rxList.map((e) => <button type="button" key={e} className={e === quickE ? 'on' : ''} onClick={() => saveQuick({ ...quick, e })}>{e}</button>)}
+              </div>
+            )}
+            <p className="note">{quick.on ? 'Двойной тап по сообщению ставит выбранную реакцию, повторный двойной тап снимает. Одинарный тап открывает меню с задержкой в четверть секунды.' : 'Одинарный тап по сообщению сразу открывает меню.'}</p>
+          </div>
           <div className="card">
             <h4>Реакция</h4>
             <div className="emojis">
