@@ -67,7 +67,7 @@ export default function Recorder({ mode, opts, onDone, onCancel }) {
           draw(); src = cv.captureStream(fps); audio.forEach((t) => src.addTrack(t));
         }
         const type = mode === 'round' ? pick(['video/mp4', 'video/webm;codecs=vp8,opus', 'video/webm']) : pick(['audio/mp4', 'audio/webm;codecs=opus', 'audio/webm']);
-        const bits = Math.max(2e5, Math.min(8e6, res * res * fps * 0.06));
+        const bits = Math.max(2e4, Math.min(8e6, res * res * fps * 0.06));
         s.rec = new MediaRecorder(src, { ...(type ? { mimeType: type } : {}), ...(mode === 'round' ? { videoBitsPerSecond: bits, ...(abps ? { audioBitsPerSecond: abps } : {}) } : {}) });
         s.rec.ondataavailable = (e) => e.data.size && s.chunks.push(e.data);
         s.rec.start(500); s.t0 = Date.now();

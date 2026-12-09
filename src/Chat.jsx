@@ -578,7 +578,7 @@ export default function Chat({ client, onLogout, accounts = [], activeId, onSwit
               <div className="cell col">
                 <span><b>Видеосообщения</b><small>Качество и частота кадров кружка. Чем выше, тем тяжелее файл</small></span>
                 <div className="pills">
-                  {[144, 240, 360, 480, 720, 1080].map((r) => <button key={r} className={rs.res === r ? 'on' : ''} onClick={() => saveRs({ ...rs, res: r })}>{r}p</button>)}
+                  {[32, 64, 96, 144, 240, 360, 480, 720, 1080].map((r) => <button key={r} className={rs.res === r ? 'on' : ''} onClick={() => saveRs({ ...rs, res: r })}>{r}p</button>)}
                 </div>
                 <label className="rng"><span>Частота кадров</span><b>{rs.fps} к/с</b>
                   <input type="range" min="1" max="60" value={rs.fps} onChange={(e) => saveRs({ ...rs, fps: +e.target.value })} />

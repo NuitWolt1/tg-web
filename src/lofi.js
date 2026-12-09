@@ -1,8 +1,8 @@
-export const qualityScore = (res) => Math.min(1, Math.max(0, Math.log2(res / 144) / Math.log2(1080 / 144)));
+export const qualityScore = (res) => Math.min(1, Math.max(-0.5, Math.log2(res / 144) / Math.log2(1080 / 144)));
 
-export const lofiLabel = (q) => (q >= 0.99 ? '' : q >= 0.7 ? 'чуть хуже обычного' : q >= 0.55 ? 'заметно хуже' : q >= 0.3 ? 'плохой' : 'очень плохой');
+export const lofiLabel = (q) => (q >= 0.99 ? '' : q < 0 ? 'ужасный' : q >= 0.7 ? 'чуть хуже обычного' : q >= 0.55 ? 'заметно хуже' : q >= 0.3 ? 'плохой' : 'очень плохой');
 
-export const audioBitrate = (q) => Math.round(12000 * Math.pow(64000 / 12000, q));
+export const audioBitrate = (q) => Math.max(6000, Math.round(12000 * Math.pow(64000 / 12000, q)));
 
 const filter = (ctx, type, f, extra = {}) => {
   const n = ctx.createBiquadFilter();
