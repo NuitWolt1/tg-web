@@ -279,9 +279,15 @@ aside li.hd:hover { background: none; }
 .rec { position: fixed; inset: 0; z-index: 20; display: grid; place-items: center; background: #05050cd0; backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px); }
 .recbox { display: grid; justify-items: center; gap: 14px; padding: 24px; }
 .recbox p { margin: 0; font: 700 1.3rem var(--display); display: flex; align-items: center; gap: 10px; }
-.recbtn { display: flex; align-items: center; gap: 12px; }
+.recbtn { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 12px; }
 .round.big { width: min(280px, 70vw); height: min(280px, 70vw); }
 .round.big.mirror { transform: scaleX(-1); }
+.rview { display: grid; }
+.rview > * { grid-area: 1 / 1; }
+.round.big.glov { opacity: 0; pointer-events: none; box-shadow: none; }
+.rview.gl { animation: glshake .12s steps(2) infinite; }
+@keyframes glshake { 0% { transform: translate(3px, -1px); } 50% { transform: translate(-4px, 1px) skewX(2deg); } 100% { transform: translate(2px, 0); } }
+.ib.glbtn.act { color: #ff2bd6; border-color: #ff2bd666; background: #ff2bd61a; opacity: 1; }
 .mic { display: grid; place-items: center; width: 110px; height: 110px; border-radius: 50%; background: var(--fill); border: 1px solid var(--line); box-shadow: var(--glow); }
 .dot { width: 12px; height: 12px; border-radius: 50%; background: #ff4d6d; box-shadow: 0 0 14px #ff4d6d; animation: blink 1s infinite; }
 

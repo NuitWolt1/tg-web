@@ -35,7 +35,8 @@ export async function buildLofi(stream, q) {
   const gain = ctx.createGain();
   gain.gain.value = 1 + bad * 0.25;
   const dest = ctx.createMediaStreamDestination();
-  src.connect(hp); hp.connect(lp1); lp1.connect(lp2); lp2.connect(mid); mid.connect(shaper); shaper.connect(gain); gain.connect(dest);
+  const bus = ctx.createGain();
+  src.connect(hp); hp.connect(lp1); lp1.connect(lp2); lp2.connect(mid); mid.connect(shaper); shaper.connect(gain); gain.connect(bus); bus.connect(dest);
   const buf = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate);
   const d = buf.getChannelData(0);
   for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
@@ -43,7 +44,7 @@ export async function buildLofi(stream, q) {
   noise.buffer = buf; noise.loop = true;
   const nf = filter(ctx, 'lowpass', lp), ng = ctx.createGain();
   ng.gain.value = bad * 0.01;
-  noise.connect(nf); nf.connect(ng); ng.connect(dest);
+  noise.connect(nf); nf.connect(ng); ng.connect(bus);
   noise.start();
-  return { ctx, track: dest.stream.getAudioTracks()[0] };
+  return { ctx, track: dest.stream.getAudioTracks()[0], bus, dest };
 }
